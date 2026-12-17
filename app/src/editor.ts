@@ -107,9 +107,8 @@ export class Editor {
     if (mode === "preview") {
       if (this.previewPage && this.previewPage !== selected.pageId) this.styleText({}, "end");
       this.previewPage = selected.pageId;
-      return view.previewText(selected.id, patch);
     }
-    return view.changeText(selected.id, patch);
+    return view.styleText(selected.id, patch, mode);
   }
   focusSelectedText(): void {
     if (this.selectedText) this.views.get(this.selectedText.pageId)?.focusText(this.selectedText.id);
@@ -228,7 +227,7 @@ export class Editor {
           else if (this.selectedText?.pageId === page.id) this.selectedText = null;
         },
         onTextMenu: (text, at) => void showMenu([
-          { text: "Use current text color", action: () => text.change({ color: settings.colors.text }) },
+          { text: "Make all text the current color", action: () => text.change({ color: settings.colors.text, spans: undefined }) },
           { text: `Use current text size (${settings.textSize})`, action: () => text.change({ size: settings.textSize }) },
           "separator",
           { text: "Delete text box", action: () => text.remove() },

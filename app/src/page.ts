@@ -1,4 +1,5 @@
 // One paper page: ink on a canvas, with text boxes placed on top.
+import { colorBefore, edit, recolor, runs } from "./textStyle.ts";
 import { drawPaper, drawPiece, drawStroke, touches } from "./ink.ts";
 import {
   MIN_POINT_DISTANCE, PAGE_HEIGHT, PAGE_WIDTH, clamp, newStroke, newTextBox,
@@ -22,10 +23,13 @@ export interface PageView {
   element: HTMLElement;
   /** Redraws the ink and updates the text boxes after the page data changed. */
   refresh(): void;
-  /** Changes a text box's style as one undo step. Returns false if the box is gone. */
-  changeText(id: string, patch: TextStyle): boolean;
-  /** Shows a style on a text box without an undo step yet, for example while dragging on the color wheel. */
-  previewText(id: string, patch: TextStyle): boolean;
+  /**
+   * A color or size chosen in the toolbar while a text box is selected. Size applies to the whole box.
+   * Color applies to the selected letters, or with nothing selected, to what is typed next.
+   * "preview" shows it without an undo step yet, for example while dragging on the color wheel.
+   * Returns false if the box is gone.
+   */
+  styleText(id: string, patch: { color?: string; size?: number }, mode: "apply" | "preview"): boolean;
   /** Turns the previewed style into one undo step. */
   endPreview(): void;
   focusText(id: string): void;
@@ -48,7 +52,7 @@ interface Options {
   /** The text box being worked on, or null when the user moves on to something else on the page. */
   onTextFocus(id: string | null): void;
 }
-export type TextStyle = Partial<Pick<TextBox, "color" | "size">>;
+export type TextStyle = Partial<Pick<TextBox, "color" | "size" | "spans">>;
 export type MenuPoint = { x: number; y: number };
 export interface TextActions {
   remove(): void;
@@ -73,6 +77,13 @@ let penSeen = false;
 
 export const isDrawing = () => active !== null;
 
+/** A text box with a style applied. A spans value of undefined removes the spans. */
+function withStyle(text: TextBox, patch: TextStyle): TextBox {
+  const next = { ...text, ...patch };
+  if (next.spans === undefined) delete next.spans;
+  return next;
+}
+
 const copyOne = (texts: TextBox[], id: string) => texts.map(t => (t.id === id ? { ...t } : t));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -95,6 +106,9 @@ export function createPageView(o: Options): PageView {
   let editing: { id: string; before: TextBox[] } | null = null;
   let newBox: string | null = null;
   let preview: { id: string; before: TextBox[] } | null = null;
+  /** Per text box: the color for the next letters typed, and the selection when it last lost focus. */
+  const typing = new Map<string, { color: string; at: number }>();
+  const lastSelection = new Map<string, [number, number]>();
 
   const scale = () => canvas.width / PAGE_WIDTH;
   const find = (id: string) => page.texts.find(t => t.id === id);
@@ -268,11 +282,15 @@ export function createPageView(o: Options): PageView {
     remove.textContent = "×";
     remove.title = "Delete text box";
     remove.setAttribute("aria-label", "Delete text box");
+    // The textarea's own letters are invisible. The colored letters are drawn by `shown` underneath it.
+    const shown = document.createElement("div");
+    shown.className = "shown";
+    shown.setAttribute("aria-hidden", "true");
     const area = document.createElement("textarea");
     area.rows = 1;
     area.spellcheck = true;
     area.setAttribute("aria-label", "Text box");
-    box.append(handle, remove, area);
+    box.append(handle, remove, shown, area);
 
     area.addEventListener("focus", () => {
       const isNew = newBox === id;
@@ -282,13 +300,32 @@ export function createPageView(o: Options): PageView {
       page.texts = copyOne(page.texts, id);
       o.onTextFocus(id);
     });
-    area.addEventListener("blur", () => finishEditing(id));
+    area.addEventListener("blur", () => {
+      lastSelection.set(id, [area.selectionStart, area.selectionEnd]);
+      finishEditing(id);
+    });
     area.addEventListener("input", () => {
       const text = find(id);
       if (!text) return;
+      const chosen = typing.get(id);
+      const spans = edit(text, area.value, chosen?.color ?? null, area.selectionEnd);
+      if (chosen) chosen.at = area.selectionEnd; // Keep typing in that color.
+      if (spans) text.spans = spans;
+      else delete text.spans;
       text.text = area.value;
       fitText(area);
+      showText(el(id), text);
       o.onEdit();
+    });
+    // A color chosen for the next letters belongs to the cursor position it was chosen at.
+    area.addEventListener("beforeinput", () => {
+      if (typing.get(id)?.at !== area.selectionStart) typing.delete(id);
+    });
+    area.addEventListener("selectionchange", () => {
+      const chosen = typing.get(id);
+      if (chosen && (chosen.at !== area.selectionStart || area.selectionStart !== area.selectionEnd)) typing.delete(id);
+      const text = find(id);
+      if (text) showText(box, text);
     });
 
     const removeBox = () => {
@@ -334,7 +371,43 @@ export function createPageView(o: Options): PageView {
     return box;
   }
 
+  const el = (id: string) => layer.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
   const areaOf = (id: string) => layer.querySelector<HTMLTextAreaElement>(`[data-id="${id}"] textarea`);
+
+  /** Draws the colored letters and sets the cursor to the color the next letter will get. */
+  function showText(box: HTMLElement | null, text: TextBox) {
+    if (!box) return;
+    const shown = box.querySelector<HTMLElement>(".shown")!;
+    const area = box.querySelector("textarea")!;
+    shown.replaceChildren(...runs(text).map(r => {
+      const part = document.createElement("span");
+      part.style.color = r.color;
+      part.textContent = r.text;
+      return part;
+    }));
+    shown.append("\u200b"); // Keeps an empty last line as tall as in the textarea.
+    area.style.caretColor = typing.get(text.id)?.color ?? colorBefore(text, area.selectionStart);
+  }
+
+  function styleText(id: string, patch: { color?: string; size?: number }, mode: "apply" | "preview"): boolean {
+    const text = find(id);
+    if (!text) return false;
+    const set = (style: TextStyle) => (mode === "apply" ? changeText(id, style) : previewText(id, style));
+    if (patch.size !== undefined) return set({ size: patch.size });
+    if (patch.color === undefined) return true;
+    const area = areaOf(id);
+    const [from, to] = area && document.activeElement === area
+      ? [area.selectionStart, area.selectionEnd]
+      : lastSelection.get(id) ?? [text.text.length, text.text.length];
+    if (from === to) {
+      typing.set(id, { color: patch.color, at: from });
+      showText(el(id), text);
+      return true;
+    }
+    // Recolor from the text as it was before this preview started, so previews don't pile up.
+    const base = preview?.id === id ? preview.before.find(t => t.id === id) ?? text : text;
+    return set({ spans: recolor(base, from, to, patch.color) });
+  }
 
   function changeText(id: string, patch: TextStyle): boolean {
     const focused = document.activeElement === areaOf(id);
@@ -342,7 +415,7 @@ export function createPageView(o: Options): PageView {
     if (!find(id)) return false;
     const before = preview?.id === id ? preview.before : copyOne(page.texts, id);
     preview = null;
-    o.commitTexts(before, page.texts.map(t => (t.id === id ? { ...t, ...patch } : t)));
+    o.commitTexts(before, page.texts.map(t => (t.id === id ? withStyle(t, patch) : t)));
     if (focused) {
       editing = { id, before: copyOne(page.texts, id) };
       page.texts = copyOne(page.texts, id);
@@ -358,7 +431,8 @@ export function createPageView(o: Options): PageView {
       preview = { id, before: copyOne(page.texts, id) };
       page.texts = copyOne(page.texts, id); // Changed in place below, so undo steps keep the old copy.
     }
-    Object.assign(find(id)!, patch);
+    const index = page.texts.findIndex(t => t.id === id);
+    page.texts[index] = withStyle(page.texts[index], patch);
     syncTexts();
     return true;
   }
@@ -375,7 +449,10 @@ export function createPageView(o: Options): PageView {
     const area = areaOf(id);
     if (!area) return;
     area.focus();
-    area.setSelectionRange(area.value.length, area.value.length);
+    const [from, to] = lastSelection.get(id) ?? [area.value.length, area.value.length];
+    area.setSelectionRange(from, to);
+    const text = find(id);
+    if (text) showText(el(id), text);
   }
 
   function place(el: HTMLElement, text: TextBox) {
@@ -396,9 +473,9 @@ export function createPageView(o: Options): PageView {
       }
       place(el, text);
       const area = el.querySelector("textarea")!;
-      area.style.color = text.color;
-      area.style.fontSize = `calc(var(--scale) * ${text.size}px)`;
+      el.style.fontSize = `calc(var(--scale) * ${text.size}px)`;
       if (area.value !== text.text) area.value = text.text;
+      showText(el, text);
       fitText(area);
     }
     for (const el of existing.values()) el.remove();
@@ -411,8 +488,7 @@ export function createPageView(o: Options): PageView {
       redraw();
       syncTexts();
     },
-    changeText,
-    previewText,
+    styleText,
     endPreview,
     focusText,
     destroy() {

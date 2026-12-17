@@ -95,6 +95,17 @@ The app skips pen samples closer than 0.3 units to the previous point, but reade
 | `text` | string | Plain text. Line breaks are `\n`. |
 | `color` | string | `#rrggbb`. |
 | `size` | number | Font size in page units, 1 to 200. The line height is 1.35 × size. |
+| `spans` | array | Optional (since 0.2.4). Parts of the text in other colors. Left out when all text is `color`. |
+
+**Spans.** Each span is `{"from": number, "to": number, "color": "#rrggbb"}` and colors the characters from `from` up to, but not including, `to`. Positions count UTF-16 code units, as JavaScript strings do, starting at 0. Text outside every span uses the box's `color`. Writers keep spans sorted, without overlaps, and merge neighbors of the same color. Readers must accept spans in any order (a later span wins where they overlap) and ignore any part past the end of the text.
+
+Example: "hello world" with "world" in red:
+
+```json
+{"text": "hello world", "color": "#1d2433", "spans": [{"from": 6, "to": 11, "color": "#ff0000"}]}
+```
+
+NoteTake 0.2.2 and 0.2.3 don't know `spans`. They show the whole box in `color` and keep the spans when saving, but don't move them when the text is edited, so colors can end up on the wrong letters.
 
 ## Older formats
 
@@ -131,3 +142,4 @@ One file per note: `notes/<note id>.json`, with `format`, `id`, `title` and `blo
 | 1 | 0.1.0 | Text blocks and drawing boxes in one file. |
 | 2 | 0.2.0 | Paper pages, highlighter, text boxes anywhere. Still one file. |
 | 3 | 0.2.1 | One folder per note and one file per page, compact points, pinning. |
+| 3 | 0.2.4 | Added the optional `spans` field to text boxes. |

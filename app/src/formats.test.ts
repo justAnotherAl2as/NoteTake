@@ -8,11 +8,12 @@ import { NewerFormatError, fromStored, toMeta, toStoredPage, upgradeOld } from "
 const fixtures = new URL("../tests/fixtures/", import.meta.url);
 const read = (path: string) => fs.readFileSync(new URL(path, fixtures), "utf8");
 const FORMAT_3 = "format-3/0a0a0a0a-1111-4222-8333-444444444444/";
+const FORMAT_3_SPANS = "format-3/0a0a0a0a-2222-4222-8333-444444444444/";
 
-function loadFormat3() {
-  const metaText = read(`${FORMAT_3}note.json`);
+function loadFormat3(folder = FORMAT_3) {
+  const metaText = read(`${folder}note.json`);
   const meta = JSON.parse(metaText);
-  const pageTexts: string[] = meta.pages.map((id: string) => read(`${FORMAT_3}pages/${id}.json`));
+  const pageTexts: string[] = meta.pages.map((id: string) => read(`${folder}pages/${id}.json`));
   return { metaText, meta, pageTexts, note: fromStored(meta, pageTexts.map(p => JSON.parse(p))) };
 }
 
@@ -30,6 +31,24 @@ test("format 3 sample is saved back byte for byte", () => {
   const { metaText, note, pageTexts } = loadFormat3();
   assert.equal(JSON.stringify(toMeta(note)), metaText);
   assert.deepEqual(note.pages.map(p => JSON.stringify(toStoredPage(p))), pageTexts);
+});
+
+test("format 3 sample with colored text (0.2.4) opens and saves back byte for byte", () => {
+  const { metaText, note, pageTexts } = loadFormat3(FORMAT_3_SPANS);
+  assert.deepEqual(note.pages[0].texts[0].spans, [
+    { from: 0, to: 7, color: "#123456" }, { from: 8, to: 11, color: "#c62828" }, { from: 17, to: 21, color: "#2257c4" },
+  ]);
+  assert.equal(JSON.stringify(toMeta(note)), metaText);
+  assert.deepEqual(note.pages.map(p => JSON.stringify(toStoredPage(p))), pageTexts);
+});
+
+test("broken spans make the note count as damaged", () => {
+  const { meta, pageTexts } = loadFormat3(FORMAT_3_SPANS);
+  for (const bad of [[{ from: 3, to: 3, color: "#000000" }], [{ from: 0, to: 2, color: "red" }], "x"]) {
+    const pages = pageTexts.map(p => JSON.parse(p));
+    pages[0].texts[0].spans = bad;
+    assert.throws(() => fromStored(meta, pages), /damaged/);
+  }
 });
 
 test("format 2 sample (0.2.0) converts", () => {

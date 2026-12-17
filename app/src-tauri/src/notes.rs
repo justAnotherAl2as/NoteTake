@@ -305,13 +305,15 @@ mod tests {
     fn reads_every_sample_note() {
         let store = store("fixtures");
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures");
-        let sample = fixtures.join("format-3").join("0a0a0a0a-1111-4222-8333-444444444444");
-        let target = store.notes.join("0a0a0a0a-1111-4222-8333-444444444444");
-        fs::create_dir_all(target.join(PAGES)).unwrap();
-        fs::copy(sample.join(META), target.join(META)).unwrap();
-        for page in fs::read_dir(sample.join(PAGES)).unwrap() {
-            let page = page.unwrap().path();
-            fs::copy(&page, target.join(PAGES).join(page.file_name().unwrap())).unwrap();
+        for sample in fs::read_dir(fixtures.join("format-3")).unwrap() {
+            let sample = sample.unwrap().path();
+            let target = store.notes.join(sample.file_name().unwrap());
+            fs::create_dir_all(target.join(PAGES)).unwrap();
+            fs::copy(sample.join(META), target.join(META)).unwrap();
+            for page in fs::read_dir(sample.join(PAGES)).unwrap() {
+                let page = page.unwrap().path();
+                fs::copy(&page, target.join(PAGES).join(page.file_name().unwrap())).unwrap();
+            }
         }
         for (folder, file) in [("format-1", "0f0f0f0f-1111-4222-8333-444444444444.json"), ("format-2", "0c0c0c0c-1111-4222-8333-444444444444.json")] {
             fs::copy(fixtures.join(folder).join(file), store.notes.join(file)).unwrap();
@@ -320,7 +322,7 @@ mod tests {
         assert!(list.unreadable.is_empty(), "{:?}", list.unreadable);
         let mut found: Vec<_> = list.notes.iter().map(|n| (n.title.as_str(), n.legacy)).collect();
         found.sort();
-        assert_eq!(found, [("Biology", false), ("Made in 0.1.x", true), ("Made in 0.2.0", true)]);
+        assert_eq!(found, [("Biology", false), ("Colored text (0.2.4)", false), ("Made in 0.1.x", true), ("Made in 0.2.0", true)]);
         assert_eq!(store.load("0a0a0a0a-1111-4222-8333-444444444444").unwrap().pages.len(), 2);
     }
 

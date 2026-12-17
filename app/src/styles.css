@@ -64,7 +64,10 @@ main { max-width: 900px; margin: 0 auto; padding: 24px 16px; }
 .texts { position: absolute; inset: 0; pointer-events: none; }
 .textbox { position: absolute; }
 body[data-tool="text"] .textbox { pointer-events: auto; outline: 1px dashed #9fb3d9; }
-.textbox textarea { display: block; width: 100%; padding: 0; border: 0; background: transparent; resize: none; overflow: hidden; line-height: 1.35; outline: 0; font-family: inherit; }
+.textbox textarea, .textbox .shown { display: block; width: 100%; margin: 0; padding: 0; border: 0; line-height: 1.35; font: inherit; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word; tab-size: 8; }
+.textbox textarea { position: relative; background: transparent; resize: none; overflow: hidden; outline: 0; color: transparent; }
+.textbox textarea::selection { background: rgb(34 87 196 / 0.25); }
+.textbox .shown { position: absolute; left: 0; top: 0; pointer-events: none; }
 .textbox .handle, .textbox .remove { display: none; position: absolute; top: -26px; height: 22px; }
 body[data-tool="text"] .textbox:is(:hover, :focus-within) :is(.handle, .remove) { display: block; }
 .textbox .handle { left: 0; right: 30px; border-radius: 4px; background: #e4ebf9 repeating-linear-gradient(90deg, transparent 0 6px, #b8c7e6 6px 8px); cursor: move; touch-action: none; }

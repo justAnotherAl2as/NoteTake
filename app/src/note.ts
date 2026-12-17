@@ -1,5 +1,7 @@
 // The note format. These objects are saved to disk as JSON.
 
+import { isSpan, type Span } from "./textStyle.ts";
+
 export type Point = [x: number, y: number, pressure: number];
 export type InkTool = "pen" | "highlighter";
 export type Paper = "blank" | "lined" | "grid";
@@ -20,6 +22,8 @@ export interface TextBox {
   text: string;
   color: string;
   size: number;
+  /** Parts of the text in other colors. Optional; see docs/FORMAT.md. */
+  spans?: Span[];
 }
 export interface Page {
   id: string;
@@ -80,7 +84,7 @@ export function isStroke(v: unknown): v is Stroke {
 function isTextBox(v: unknown): v is TextBox {
   return isObject(v) && typeof v.id === "string" && typeof v.text === "string" && isColor(v.color) &&
     inRange(v.x, 0, PAGE_WIDTH) && inRange(v.y, 0, PAGE_HEIGHT) && inRange(v.width, 1, PAGE_WIDTH) &&
-    inRange(v.size, 1, 200);
+    inRange(v.size, 1, 200) && (v.spans === undefined || (Array.isArray(v.spans) && v.spans.every(s => isSpan(s, isColor))));
 }
 export function isPage(v: unknown): v is Page {
   return isObject(v) && typeof v.id === "string" && Array.isArray(v.strokes) && v.strokes.every(isStroke) &&
