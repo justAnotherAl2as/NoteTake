@@ -2,11 +2,12 @@
 // Pen points are stored as whole numbers, each relative to the point before. That keeps page files
 // several times smaller than plain decimal points.
 import {
-  PAPERS, isNote, newId,
+  PAGE_HEIGHT, PAPERS, isNote, isStroke, newId, newPage,
   type Note, type Page, type Paper, type Point, type Stroke, type TextBox,
 } from "./note.ts";
 
 export interface StoredMeta {
+  [unknown: string]: unknown;
   format: 3;
   id: string;
   title: string;
@@ -18,6 +19,7 @@ export interface StoredStroke extends Omit<Stroke, "points"> {
   points: number[];
 }
 export interface StoredPage {
+  [unknown: string]: unknown;
   id: string;
   strokes: StoredStroke[];
   texts: TextBox[];
@@ -51,23 +53,35 @@ export function decodePoints(values: unknown): Point[] | null {
   return points;
 }
 
-export const toMeta = (note: Note): StoredMeta => ({
-  format: 3,
-  id: note.id,
-  title: note.title,
-  paper: note.paper,
-  pinned: note.pinned,
-  pages: note.pages.map(p => p.id),
-});
+/** The format this version reads and writes. See docs/FORMAT.md before changing anything here. */
+export const FORMAT = 3;
+
+/** The note was made by a newer NoteTake. It must not be changed (docs/FORMAT.md, rule 3). */
+export class NewerFormatError extends Error {
+  constructor() {
+    super("This note was made by a newer version of NoteTake. Update NoteTake to open it.");
+  }
+}
+export const isNewer = (meta: unknown) => {
+  const format = (meta as { format?: unknown } | null)?.format;
+  return typeof format === "number" && format > FORMAT;
+};
+
+// Unknown fields are copied through on purpose (docs/FORMAT.md, rule 2), so the spreads below keep them.
+
+export function toMeta(note: Note): StoredMeta {
+  const { pages, ...rest } = note;
+  return { ...rest, format: 3, pages: pages.map(p => p.id) };
+}
 
 export const toStoredPage = (page: Page): StoredPage => ({
-  id: page.id,
+  ...page,
   strokes: page.strokes.map(s => ({ ...s, points: encodePoints(s.points) })),
-  texts: page.texts,
 });
 
-/** Rebuilds a note from its files. Throws if anything is missing or damaged. */
+/** Rebuilds a note from its files. Throws if anything is missing or damaged, or if the note is newer. */
 export function fromStored(meta: unknown, pages: unknown[]): Note {
+  if (isNewer(meta)) throw new NewerFormatError();
   const m = meta as Partial<StoredMeta> | null;
   if (m?.format !== 3 || !Array.isArray(m.pages) || m.pages.length !== pages.length) {
     throw new Error("The note file is damaged.");
@@ -75,30 +89,86 @@ export function fromStored(meta: unknown, pages: unknown[]): Note {
   const decoded = pages.map(raw => {
     const page = raw as Partial<StoredPage> | null;
     return {
-      id: page?.id,
-      texts: page?.texts,
+      ...page,
       strokes: Array.isArray(page?.strokes)
         ? page.strokes.map(s => ({ ...s, points: decodePoints((s as Partial<StoredStroke> | null)?.points) }))
         : null,
     };
   });
-  const note = { format: 3, id: m.id, title: m.title, paper: m.paper, pinned: m.pinned, pages: decoded };
+  const note = { ...m, pages: decoded };
   if (!isNote(note) || note.pages.some((p, i) => p.id !== m.pages![i])) throw new Error("The note file is damaged.");
   return note;
 }
 
-/** Converts a note saved by version 0.2.0 (one file, format 2). Returns null for anything else. */
-export function upgradeFromV2(v: unknown): Note | null {
-  const old = v as { format?: unknown; paper?: unknown } | null;
-  if (old?.format !== 2 || !PAPERS.includes(old.paper as Paper)) return null;
-  const note: unknown = { ...old, format: 3, pinned: false };
-  if (!isNote(note)) return null;
-  // Match the precision new notes are stored with.
+/** Rounds points to the precision format 3 stores. */
+function roundPoints(note: Note): Note {
   for (const page of note.pages) {
     for (const s of page.strokes) s.points = decodePoints(encodePoints(s.points))!;
   }
   return note;
 }
+
+/** Converts a note saved by version 0.2.0 (format 2). Returns null for anything else. */
+export function upgradeFromV2(v: unknown): Note | null {
+  const old = v as { format?: unknown; paper?: unknown } | null;
+  if (old?.format !== 2 || !PAPERS.includes(old.paper as Paper)) return null;
+  const note: unknown = { ...old, format: 3, pinned: false };
+  return isNote(note) ? roundPoints(note) : null;
+}
+
+const V1 = { margin: 60, gap: 20, textWidth: 880, textSize: 20, textColor: "#1d2433", lineHeight: 1.35 };
+
+/**
+ * Converts a note saved by version 0.1.x (format 1): text blocks and drawing boxes stacked from the top.
+ * They are laid out on lined pages; each item goes on the page where it starts. Returns null for anything else.
+ */
+export function upgradeFromV1(v: unknown): Note | null {
+  const old = v as { format?: unknown; id?: unknown; title?: unknown; blocks?: unknown } | null;
+  if (old?.format !== 1 || typeof old.id !== "string" || typeof old.title !== "string" || !Array.isArray(old.blocks)) {
+    return null;
+  }
+  const items: ({ top: number; box: TextBox } | { top: number; stroke: Stroke })[] = [];
+  let y = V1.margin;
+  for (const raw of old.blocks) {
+    const block = raw as { type?: unknown; text?: unknown; height?: unknown; strokes?: unknown } | null;
+    if (block?.type === "text" && typeof block.text === "string") {
+      if (!block.text.trim()) continue;
+      items.push({ top: y, box: { id: newId(), x: V1.margin, y, width: V1.textWidth, text: block.text, color: V1.textColor, size: V1.textSize } });
+      y += block.text.split("\n").length * V1.textSize * V1.lineHeight + V1.gap;
+    } else if (block?.type === "drawing" && Number.isFinite(block.height) && Array.isArray(block.strokes)) {
+      for (const rawStroke of block.strokes) {
+        const s = rawStroke as { id?: unknown; color?: unknown; size?: unknown; points?: unknown } | null;
+        const points = Array.isArray(s?.points)
+          ? s.points.map(p => (Array.isArray(p) ? [p[0], p[1] + y, p[2]] : p))
+          : null;
+        const stroke = { id: typeof s?.id === "string" ? s.id : newId(), tool: "pen", color: s?.color, size: s?.size, points };
+        if (!isStroke(stroke)) return null;
+        items.push({ top: Math.min(...stroke.points.map(p => p[1])), stroke });
+      }
+      y += (block.height as number) + V1.gap;
+    } else {
+      return null;
+    }
+  }
+  const pages: Page[] = [newPage()];
+  for (const item of items) {
+    const index = Math.max(0, Math.floor(item.top / PAGE_HEIGHT));
+    while (pages.length <= index) pages.push(newPage());
+    const shift = index * PAGE_HEIGHT;
+    if ("box" in item) {
+      item.box.y = Math.min(item.box.y - shift, PAGE_HEIGHT - item.box.size * 1.5);
+      pages[index].texts.push(item.box);
+    } else {
+      item.stroke.points = item.stroke.points.map(([px, py, pp]) => [px, py - shift, pp]);
+      pages[index].strokes.push(item.stroke);
+    }
+  }
+  const note: unknown = { format: 3, id: old.id, title: old.title, paper: "lined", pinned: false, pages };
+  return isNote(note) ? roundPoints(note) : null;
+}
+
+/** Converts any older format this version knows. */
+export const upgradeOld = (v: unknown) => upgradeFromV2(v) ?? upgradeFromV1(v);
 
 /** A copy with new ids, so it is saved as a separate note. */
 export function copyNote(note: Note, title: string): Note {

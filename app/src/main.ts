@@ -7,7 +7,7 @@ import { ask, askText } from "./dialog.ts";
 import { Editor } from "./editor.ts";
 import { menuPoint, showMenu } from "./menu.ts";
 import { PAGE_WIDTH, PAPERS, PEN_SIZES, TEXT_SIZES, clamp, newNote, type Note, type Paper } from "./note.ts";
-import { copyNote, upgradeFromV2 } from "./noteFile.ts";
+import { NewerFormatError, copyNote, upgradeOld } from "./noteFile.ts";
 import type { PenReport, Settings, Tool } from "./page.ts";
 import {
   listNotes, loadLegacy, loadMeta, loadNote, retireLegacy, saveMeta, saveNote, trashNote, type NoteSummary,
@@ -203,14 +203,21 @@ async function openNote(id: string) {
     show(await loadNote(id), true);
     setStatus("Saved on this device");
   } catch (error) {
-    setStatus(summary(id)?.legacy
-      ? "This note is from an early test version and can't be opened."
-      : `Could not open the note: ${errorText(error)}`, true);
+    setStatus(error instanceof NewerFormatError ? error.message : `Could not open the note: ${errorText(error)}`, true);
   }
 }
+/** Opens the first pinned note, else the newest. Notes that can't be opened are skipped. */
 async function openFirst() {
-  const first = notes.find(n => n.pinned && !n.legacy) ?? notes.find(n => !n.legacy);
-  show(first ? await loadNote(first.id) : newNote(), Boolean(first));
+  const candidates = [...notes.filter(n => n.pinned), ...notes.filter(n => !n.pinned)].filter(n => !n.legacy);
+  for (const n of candidates) {
+    try {
+      show(await loadNote(n.id), true);
+      return;
+    } catch {
+      // Try the next one. The note stays in the list, and opening it shows why it failed.
+    }
+  }
+  show(newNote(), false);
 }
 async function createNote() {
   if (!(await flush())) return;
@@ -218,12 +225,12 @@ async function createNote() {
   setStatus("New note, saved once you change it");
 }
 
-/** Converts notes saved by 0.2.0. The old file is kept in the trash folder as a backup. */
+/** Converts notes saved by 0.1.x and 0.2.0. The old file is kept in the trash folder as a backup. */
 async function convertOldNotes(): Promise<string[]> {
   const failed: string[] = [];
   for (const n of notes.filter(n => n.legacy)) {
     try {
-      const note = upgradeFromV2(JSON.parse(await loadLegacy(n.id)));
+      const note = upgradeOld(JSON.parse(await loadLegacy(n.id)));
       if (!note) throw new Error("unknown format");
       await saveNote(note, note.pages);
       await retireLegacy(n.id);

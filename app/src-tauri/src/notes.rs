@@ -43,6 +43,8 @@ pub struct PageFile {
 
 #[derive(Deserialize)]
 struct Meta {
+    #[serde(default)]
+    format: u32,
     id: String,
     title: String,
     #[serde(default)]
@@ -58,6 +60,8 @@ struct LegacyHeader {
     title: String,
 }
 
+/// The note format this version writes. See docs/FORMAT.md before changing it.
+const FORMAT: u32 = 3;
 const META: &str = "note.json";
 const PAGES: &str = "pages";
 
@@ -121,6 +125,15 @@ impl Notes {
         let parsed: Meta = serde_json::from_str(meta)?;
         if parsed.id != id {
             return Err(invalid("the note file belongs to another note"));
+        }
+        // Never write a format this version does not know (docs/FORMAT.md, rule 3).
+        if parsed.format != FORMAT {
+            return Err(invalid("this note uses a different format version"));
+        }
+        if let Ok(existing) = fs::read_to_string(self.folder(id)?.join(META))
+            && serde_json::from_str::<Meta>(&existing).is_ok_and(|m| m.format > FORMAT)
+        {
+            return Err(invalid("this note was made by a newer version of NoteTake"));
         }
         let folder = self.folder(id)?;
         let page_folder = folder.join(PAGES);
@@ -239,7 +252,7 @@ mod tests {
         Notes::open(folder).unwrap()
     }
     fn meta(title: &str, pages: &[&str]) -> String {
-        format!(r#"{{"id":"{NOTE}","title":"{title}","pinned":true,"pages":{}}}"#, serde_json::to_string(pages).unwrap())
+        format!(r#"{{"format":3,"id":"{NOTE}","title":"{title}","pinned":true,"pages":{}}}"#, serde_json::to_string(pages).unwrap())
     }
     fn page(id: &str, content: &str) -> PageFile {
         PageFile { id: id.into(), content: content.into() }
@@ -272,8 +285,43 @@ mod tests {
         assert!(store.save("../x", &meta("x", &[]), &[]).is_err());
         assert!(store.save(NOTE, &meta("x", &[PAGE_A]), &[page("../../evil", "x")]).is_err());
         assert!(store.save(NOTE, &meta("x", &[PAGE_A]), &[page(PAGE_B, "x")]).is_err());
-        let other = r#"{"id":"22222222-2222-4333-8444-555555555555","title":"x","pages":[]}"#;
+        let other = r#"{"format":3,"id":"22222222-2222-4333-8444-555555555555","title":"x","pages":[]}"#;
         assert!(store.save(NOTE, other, &[]).is_err());
+    }
+
+    #[test]
+    fn never_writes_other_formats() {
+        let store = store("formats");
+        let future = format!(r#"{{"format":4,"id":"{NOTE}","title":"x","pages":[]}}"#);
+        assert!(store.save(NOTE, &future, &[]).is_err());
+        fs::create_dir_all(store.notes.join(NOTE)).unwrap();
+        fs::write(store.notes.join(NOTE).join(META), &future).unwrap();
+        assert!(store.save(NOTE, &meta("x", &[]), &[]).is_err(), "must not overwrite a newer note");
+        assert_eq!(fs::read_to_string(store.notes.join(NOTE).join(META)).unwrap(), future);
+    }
+
+    /// The sample notes in app/tests/fixtures must always be listed and readable.
+    #[test]
+    fn reads_every_sample_note() {
+        let store = store("fixtures");
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures");
+        let sample = fixtures.join("format-3").join("0a0a0a0a-1111-4222-8333-444444444444");
+        let target = store.notes.join("0a0a0a0a-1111-4222-8333-444444444444");
+        fs::create_dir_all(target.join(PAGES)).unwrap();
+        fs::copy(sample.join(META), target.join(META)).unwrap();
+        for page in fs::read_dir(sample.join(PAGES)).unwrap() {
+            let page = page.unwrap().path();
+            fs::copy(&page, target.join(PAGES).join(page.file_name().unwrap())).unwrap();
+        }
+        for (folder, file) in [("format-1", "0f0f0f0f-1111-4222-8333-444444444444.json"), ("format-2", "0c0c0c0c-1111-4222-8333-444444444444.json")] {
+            fs::copy(fixtures.join(folder).join(file), store.notes.join(file)).unwrap();
+        }
+        let list = store.list().unwrap();
+        assert!(list.unreadable.is_empty(), "{:?}", list.unreadable);
+        let mut found: Vec<_> = list.notes.iter().map(|n| (n.title.as_str(), n.legacy)).collect();
+        found.sort();
+        assert_eq!(found, [("Biology", false), ("Made in 0.1.x", true), ("Made in 0.2.0", true)]);
+        assert_eq!(store.load("0a0a0a0a-1111-4222-8333-444444444444").unwrap().pages.len(), 2);
     }
 
     #[test]

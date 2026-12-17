@@ -72,7 +72,7 @@ const inRange = (v: unknown, min: number, max: number) => isNumber(v) && v >= mi
 /** Only plain #rrggbb colors, because colors are put into styles. */
 export const isColor = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 
-function isStroke(v: unknown): v is Stroke {
+export function isStroke(v: unknown): v is Stroke {
   return isObject(v) && typeof v.id === "string" && (v.tool === "pen" || v.tool === "highlighter") &&
     isColor(v.color) && inRange(v.size, 0.1, 100) && Array.isArray(v.points) && v.points.length > 0 &&
     v.points.every(p => Array.isArray(p) && p.length === 3 && p.every(isNumber));

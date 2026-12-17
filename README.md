@@ -12,6 +12,9 @@ A note-taking app for students, with typing and drawing. It works fully offline.
 | `app/src/` | Pages, ink, text boxes, color picker, undo and the note format |
 | `app/src-tauri/` | The Rust part: note files, and the screen eyedropper on Windows |
 | `concepts_brief.md` | How the whole project is meant to work |
+| `docs/FORMAT.md` | How notes are stored, and the rules that keep old notes working |
+| `app/tests/fixtures/` | Sample notes from every released format, opened by the tests |
+| `CLAUDE.md` | Instructions for AI assistants working on the project |
 
 ## Building the app on Windows
 
@@ -38,7 +41,7 @@ Notes are in `%APPDATA%\io.github.notetake.app\notes`, one folder per note:
 - `note.json`: the title, paper style, pin and page order.
 - `pages/<page id>.json`: one file per page. Saving rewrites only the pages that changed.
 
-Pen points are stored as whole numbers, each relative to the point before, which keeps page files small. Deleted notes move to the `trash` folder. Notes from version 0.2.0 are converted on start, and the old file is kept in `trash`.
+The exact format, and the rules for changing it, are in [docs/FORMAT.md](docs/FORMAT.md). Deleted notes move to the `trash` folder. Notes from older versions are converted on start, and the old file is kept in `trash`.
 
 Set `NOTETAKE_DATA_DIR` to use a different folder, for example when testing. `NOTETAKE_TEST` makes right-click menus testable without clicking native menus.
 
