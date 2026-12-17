@@ -10,7 +10,7 @@ type Item = NonNullable<MenuOptions["items"]>[number];
 
 /** In test mode, menus are stored on window.lastMenu instead of shown, so tests can run their actions. */
 const testMode = invoke<boolean>("test_mode").catch(() => false);
-let current: Menu | null = null;
+let showing = false;
 
 function toItem(entry: MenuEntry): Item {
   if (entry === "separator") return { item: "Separator" };
@@ -25,10 +25,17 @@ export async function showMenu(entries: MenuEntry[], at?: { x: number; y: number
     (window as unknown as { lastMenu: MenuEntry[] }).lastMenu = entries;
     return;
   }
-  const previous = current;
-  current = await Menu.new({ items: entries.map(toItem) });
-  void previous?.close();
-  await current.popup(at ? new LogicalPosition(at.x, at.y) : undefined);
+  if (showing) return; // One menu at a time.
+  showing = true;
+  try {
+    const menu = await Menu.new({ items: entries.map(toItem) });
+    // popup() returns once the menu is closed. Closing a menu while another opens froze the app, so each
+    // menu is released only after it is gone.
+    await menu.popup(at ? new LogicalPosition(at.x, at.y) : undefined);
+    await menu.close();
+  } finally {
+    showing = false;
+  }
 }
 
 /** Where to open a menu for an element when it was not opened with the mouse. */

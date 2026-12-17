@@ -22,6 +22,13 @@ export interface PageView {
   element: HTMLElement;
   /** Redraws the ink and updates the text boxes after the page data changed. */
   refresh(): void;
+  /** Changes a text box's style as one undo step. Returns false if the box is gone. */
+  changeText(id: string, patch: TextStyle): boolean;
+  /** Shows a style on a text box without an undo step yet, for example while dragging on the color wheel. */
+  previewText(id: string, patch: TextStyle): boolean;
+  /** Turns the previewed style into one undo step. */
+  endPreview(): void;
+  focusText(id: string): void;
   destroy(): void;
 }
 interface Options {
@@ -38,11 +45,14 @@ interface Options {
   /** Right-click on the page. No point means "at the mouse". */
   onPageMenu(at?: MenuPoint): void;
   onTextMenu(actions: TextActions, at?: MenuPoint): void;
+  /** The text box being worked on, or null when the user moves on to something else on the page. */
+  onTextFocus(id: string | null): void;
 }
+export type TextStyle = Partial<Pick<TextBox, "color" | "size">>;
 export type MenuPoint = { x: number; y: number };
 export interface TextActions {
   remove(): void;
-  change(patch: Partial<Pick<TextBox, "color" | "size">>): void;
+  change(patch: TextStyle): void;
 }
 interface ActiveInput {
   page: Page;
@@ -84,6 +94,7 @@ export function createPageView(o: Options): PageView {
   let visible = false;
   let editing: { id: string; before: TextBox[] } | null = null;
   let newBox: string | null = null;
+  let preview: { id: string; before: TextBox[] } | null = null;
 
   const scale = () => canvas.width / PAGE_WIDTH;
   const find = (id: string) => page.texts.find(t => t.id === id);
@@ -157,6 +168,7 @@ export function createPageView(o: Options): PageView {
 
   element.addEventListener("pointerdown", e => {
     if (active || (e.target as Element).closest(".textbox")) return;
+    o.onTextFocus(null);
     if (e.pointerType === "pen" && !penSeen) {
       penSeen = true;
       document.body.classList.add("pen-used"); // From now on, fingers scroll instead of drawing.
@@ -266,6 +278,9 @@ export function createPageView(o: Options): PageView {
       const isNew = newBox === id;
       newBox = null;
       editing = { id, before: isNew ? page.texts.filter(t => t.id !== id) : copyOne(page.texts, id) };
+      // Typing changes the box in place, so give it a fresh copy. Undo steps keep the old one unchanged.
+      page.texts = copyOne(page.texts, id);
+      o.onTextFocus(id);
     });
     area.addEventListener("blur", () => finishEditing(id));
     area.addEventListener("input", () => {
@@ -284,14 +299,7 @@ export function createPageView(o: Options): PageView {
     box.addEventListener("contextmenu", e => {
       e.preventDefault();
       e.stopPropagation();
-      const change = (patch: Partial<Pick<TextBox, "color" | "size">>) => {
-        const focused = document.activeElement === area;
-        finishEditing(id); // Typing so far becomes its own undo step.
-        if (!find(id)) return;
-        o.commitTexts(copyOne(page.texts, id), page.texts.map(t => (t.id === id ? { ...t, ...patch } : t)));
-        if (focused) editing = { id, before: copyOne(page.texts, id) };
-      };
-      o.onTextMenu({ remove: removeBox, change }, e.button === 2 && (e.clientX || e.clientY) ? undefined : { x: box.getBoundingClientRect().left, y: box.getBoundingClientRect().bottom });
+      o.onTextMenu({ remove: removeBox, change: patch => changeText(id, patch) }, e.button === 2 && (e.clientX || e.clientY) ? undefined : { x: box.getBoundingClientRect().left, y: box.getBoundingClientRect().bottom });
     });
 
     handle.addEventListener("pointerdown", e => {
@@ -324,6 +332,50 @@ export function createPageView(o: Options): PageView {
       handle.addEventListener("pointercancel", end);
     });
     return box;
+  }
+
+  const areaOf = (id: string) => layer.querySelector<HTMLTextAreaElement>(`[data-id="${id}"] textarea`);
+
+  function changeText(id: string, patch: TextStyle): boolean {
+    const focused = document.activeElement === areaOf(id);
+    finishEditing(id); // Typing so far becomes its own undo step.
+    if (!find(id)) return false;
+    const before = preview?.id === id ? preview.before : copyOne(page.texts, id);
+    preview = null;
+    o.commitTexts(before, page.texts.map(t => (t.id === id ? { ...t, ...patch } : t)));
+    if (focused) {
+      editing = { id, before: copyOne(page.texts, id) };
+      page.texts = copyOne(page.texts, id);
+    }
+    return true;
+  }
+
+  function previewText(id: string, patch: TextStyle): boolean {
+    if (!find(id)) return false;
+    if (preview?.id !== id) {
+      endPreview();
+      finishEditing(id);
+      preview = { id, before: copyOne(page.texts, id) };
+      page.texts = copyOne(page.texts, id); // Changed in place below, so undo steps keep the old copy.
+    }
+    Object.assign(find(id)!, patch);
+    syncTexts();
+    return true;
+  }
+
+  function endPreview() {
+    const started = preview;
+    preview = null;
+    if (!started || !find(started.id)) return;
+    const after = copyOne(page.texts, started.id);
+    if (!same(after, started.before)) o.commitTexts(started.before, after);
+  }
+
+  function focusText(id: string) {
+    const area = areaOf(id);
+    if (!area) return;
+    area.focus();
+    area.setSelectionRange(area.value.length, area.value.length);
   }
 
   function place(el: HTMLElement, text: TextBox) {
@@ -359,6 +411,10 @@ export function createPageView(o: Options): PageView {
       redraw();
       syncTexts();
     },
+    changeText,
+    previewText,
+    endPreview,
+    focusText,
     destroy() {
       resize.disconnect();
       nearScreen.disconnect();

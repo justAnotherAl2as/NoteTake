@@ -17,7 +17,10 @@ function loadRecent(): string[] {
   }
 }
 
-export function createColorPicker(anchor: HTMLButtonElement, get: () => string, set: (hex: string) => void): void {
+/** set() is called for every change while the panel is open, done() once when it closes. */
+export function createColorPicker(
+  anchor: HTMLButtonElement, get: () => string, set: (hex: string) => void, done: () => void,
+): void {
   const panel = document.createElement("div");
   panel.className = "color-panel";
   panel.popover = "auto";
@@ -157,9 +160,12 @@ export function createColorPicker(anchor: HTMLButtonElement, get: () => string, 
       const box = anchor.getBoundingClientRect();
       panel.style.left = `${Math.max(8, Math.min(box.left, innerWidth - panel.offsetWidth - 8))}px`;
       panel.style.top = `${box.bottom + 6}px`;
-    } else if (get() !== opened) {
-      const list = [get(), ...loadRecent().filter(c => c !== get())].slice(0, RECENT_MAX);
-      localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    } else {
+      if (get() !== opened) {
+        const list = [get(), ...loadRecent().filter(c => c !== get())].slice(0, RECENT_MAX);
+        localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+      }
+      done();
     }
   });
 }

@@ -259,14 +259,18 @@ function updateCursor() {
 }
 function setTool(tool: Tool) {
   settings.tool = tool;
+  if (tool !== "text") editor.clearTextSelection();
   document.body.dataset.tool = tool;
   for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) {
     b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
   }
   updateColors();
 }
-function setColor(color: string) {
-  settings.colors[colorTarget()] = color;
+/** Also restyles the text box being worked on, when the Text tool is in use. */
+function setColor(color: string, mode: "apply" | "preview" = "apply") {
+  const target = colorTarget();
+  settings.colors[target] = color;
+  if (target === "text") editor.styleText({ color }, mode);
   updateColors();
 }
 function updateColors() {
@@ -328,14 +332,20 @@ for (const [name, color] of Object.entries(PRESETS)) {
   button.title = name;
   button.setAttribute("aria-label", name);
   button.addEventListener("click", () => setColor(color));
+  button.addEventListener("pointerdown", e => e.preventDefault()); // Keeps the cursor in the text box.
   get("colors").insertBefore(button, get("custom-color"));
 }
-createColorPicker(get<HTMLButtonElement>("custom-color"), currentColor, setColor);
+createColorPicker(get<HTMLButtonElement>("custom-color"), currentColor, color => setColor(color, "preview"), () => {
+  if (editor.styleText({}, "end")) editor.focusSelectedText();
+});
 for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) {
   b.addEventListener("click", () => setTool(b.dataset.tool as Tool));
 }
 sizeControl(get("size"), get("size-number"), PEN_SIZES, 0.5, () => settings.size, v => { settings.size = v; });
 sizeControl(null, get("text-size"), TEXT_SIZES, 1, () => settings.textSize, v => { settings.textSize = v; });
+get("text-size").addEventListener("change", () => {
+  if (settings.tool === "text" && editor.styleText({ size: settings.textSize }, "apply")) editor.focusSelectedText();
+});
 setTool("pen");
 updateControls();
 new ResizeObserver(updateCursor).observe(get("pages"));

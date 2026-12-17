@@ -3,7 +3,9 @@ import { ask } from "./dialog.ts";
 import { History } from "./history.ts";
 import { showMenu, type MenuEntry } from "./menu.ts";
 import { newPage, type Note, type Page, type Paper } from "./note.ts";
-import { createPageView, isDrawing, type MenuPoint, type PageView, type PenReport, type Settings } from "./page.ts";
+import {
+  createPageView, isDrawing, type MenuPoint, type PageView, type PenReport, type Settings, type TextStyle,
+} from "./page.ts";
 
 interface Options {
   title: HTMLInputElement;
@@ -38,6 +40,9 @@ export class Editor {
   private dirty = new Set<string>();
   /** Pages that have a file on disk. */
   private onDisk = new Set<string>();
+  /** The text box being worked on. It stays selected while the toolbar is used, so styles apply to it. */
+  private selectedText: { pageId: string; id: string } | null = null;
+  private previewPage: string | null = null;
 
   constructor(note: Note, options: Options) {
     this.note = note;
@@ -61,6 +66,8 @@ export class Editor {
     this.history = new History();
     this.dirty.clear();
     this.onDisk = new Set(saved ? note.pages.map(p => p.id) : []);
+    this.selectedText = null;
+    this.previewPage = null;
     this.render();
     this.options.scrollRoot.scrollTop = 0;
   }
@@ -79,6 +86,37 @@ export class Editor {
   }
   saveFailed(changes: Changes): void {
     if (changes.note === this.note) for (const p of changes.pages) this.dirty.add(p.id);
+  }
+
+  /* ---------- Text style from the toolbar ---------- */
+
+  /**
+   * Applies a color or size to the selected text box. "preview" shows it without an undo step (color wheel),
+   * "end" turns the preview into one undo step. Returns false if no text box is selected.
+   */
+  styleText(patch: TextStyle, mode: "apply" | "preview" | "end"): boolean {
+    if (mode === "end") {
+      const page = this.previewPage;
+      this.previewPage = null;
+      if (page) this.views.get(page)?.endPreview();
+      return page !== null;
+    }
+    const selected = this.selectedText;
+    const view = selected && this.views.get(selected.pageId);
+    if (!selected || !view) return false;
+    if (mode === "preview") {
+      if (this.previewPage && this.previewPage !== selected.pageId) this.styleText({}, "end");
+      this.previewPage = selected.pageId;
+      return view.previewText(selected.id, patch);
+    }
+    return view.changeText(selected.id, patch);
+  }
+  focusSelectedText(): void {
+    if (this.selectedText) this.views.get(this.selectedText.pageId)?.focusText(this.selectedText.id);
+  }
+  clearTextSelection(): void {
+    this.styleText({}, "end");
+    this.selectedText = null;
   }
 
   /* ---------- Edits ---------- */
@@ -185,6 +223,10 @@ export class Editor {
         },
         onReport: this.options.onReport,
         onPageMenu: at => this.pageMenu(page, at),
+        onTextFocus: id => {
+          if (id) this.selectedText = { pageId: page.id, id };
+          else if (this.selectedText?.pageId === page.id) this.selectedText = null;
+        },
         onTextMenu: (text, at) => void showMenu([
           { text: "Use current text color", action: () => text.change({ color: settings.colors.text }) },
           { text: `Use current text size (${settings.textSize})`, action: () => text.change({ size: settings.textSize }) },
