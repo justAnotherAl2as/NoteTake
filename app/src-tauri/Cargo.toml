@@ -1,0 +1,26 @@
+[package]
+name = "notetake"
+version = "0.1.0"
+description = "Note-taking app for students"
+authors = ["Al2as (Al'two'as)"]
+edition = "2024"
+
+[lib]
+# The library needs a different name from the program, or Windows builds clash.
+name = "notetake_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

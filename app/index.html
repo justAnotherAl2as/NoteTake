@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>NoteTake</title>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <aside>
+      <button id="new-note">New note</button>
+      <nav id="notes" aria-label="Notes"></nav>
+    </aside>
+    <div id="workspace">
+      <header>
+        <div class="group">
+          <button id="pen" aria-pressed="true">Pen</button>
+          <button id="eraser" aria-pressed="false">Eraser</button>
+        </div>
+        <div class="group" id="colors"></div>
+        <label class="group">Size <input id="size" type="range" min="1" max="14" value="3" /></label>
+        <div class="group">
+          <button id="undo">Undo</button>
+          <button id="redo">Redo</button>
+        </div>
+        <div class="group">
+          <button id="add-drawing">Add drawing</button>
+          <button id="delete-note">Delete note</button>
+        </div>
+        <span id="status" role="status"></span>
+      </header>
+      <main>
+        <input id="title" aria-label="Note title" placeholder="Untitled note" />
+        <div id="blocks"></div>
+      </main>
+      <footer>
+        <span>Input: <b id="m-type">none yet</b></span>
+        <span>Pressure: <b id="m-pressure">-</b></span>
+        <span>Points per second: <b id="m-rate">-</b></span>
+        <span>App delay, screen not included: <b id="m-delay">-</b></span>
+      </footer>
+    </div>
+  </body>
+</html>
