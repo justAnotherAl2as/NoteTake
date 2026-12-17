@@ -1,4 +1,5 @@
 // Connects the toolbar, the note list, the editor and saving.
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { PenReport, PenSettings } from "./drawing.ts";
 import { Editor } from "./editor.ts";
@@ -152,6 +153,9 @@ get("redo").addEventListener("click", () => editor.redo());
 get("add-drawing").addEventListener("click", () => editor.addDrawing());
 get("new-note").addEventListener("click", () => void createNote());
 get("delete-note").addEventListener("click", () => void deleteNote());
+
+get("about").addEventListener("click", () => get<HTMLDialogElement>("about-box").showModal());
+void getVersion().then(version => { get("version").textContent = version; });
 
 addEventListener("keydown", e => {
   // Text fields keep their own undo.

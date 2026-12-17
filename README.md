@@ -35,3 +35,9 @@ cargo test                      # in app/src-tauri/
 ## Where notes are stored
 
 Each note is one JSON file in `%APPDATA%\io.github.notetake.app\notes`. Deleted notes move to the `trash` folder next to it.
+
+## Licence
+
+Copyright (C) 2026 Al2as (Al'two'as). NoteTake is licensed under the [GNU Affero General Public License, version 3](LICENSE).
+
+If you share a changed version, or let others use one over a network, you must offer them its source code under the same licence. Shared versions must also keep the credit to the original author, as described in [NOTICE](NOTICE).

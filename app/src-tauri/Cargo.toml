@@ -1,6 +1,7 @@
 [package]
 name = "notetake"
-version = "0.1.0"
+version = "0.1.1"
+license = "AGPL-3.0-only"
 description = "Note-taking app for students"
 authors = ["Al2as (Al'two'as)"]
 edition = "2024"

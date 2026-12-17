@@ -141,6 +141,7 @@ The app saves a snapshot before every merge, so a bad merge can be undone. Stude
 * Linux backend for a VM or CT with NAS support, and a Windows app first.
 * The app uses Tauri, so it can reach more platforms later.
 * A note is normal text with drawing boxes in it.
+* Licence: AGPL-3.0 with an added term that keeps the credit to the original author.
 * Accounts close at graduation. Notes on the student's own device stay.
 
 ### Proposed defaults (change freely)
@@ -168,5 +169,4 @@ The app saves a snapshot before every merge, so a bad merge can be undone. Stude
 ### Open questions
 
 * How important is handwriting compared with typing? This affects how much work goes into the pen.
-* Which open-source licence should it use?
 * How long should students have to download their notes before an account closes?

@@ -13,6 +13,13 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 nav button { flex: none; border-color: transparent; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 nav button[aria-current] { background: #e4ebf9; font-weight: 600; }
 
+#about { margin-top: auto; border-color: transparent; color: var(--muted); }
+dialog { max-width: 480px; border: 1px solid var(--line); border-radius: 8px; padding: 24px; color: var(--ink); }
+dialog::backdrop { background: rgb(29 36 51 / .4); }
+dialog h2 { margin: 0; }
+dialog form { text-align: right; }
+.link { user-select: all; overflow-wrap: anywhere; }
+
 #workspace { flex: 1; min-width: 0; overflow-y: auto; }
 header { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--line); padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
 .group { display: flex; gap: 6px; align-items: center; }

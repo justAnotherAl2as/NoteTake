@@ -11,6 +11,7 @@
     <aside>
       <button id="new-note">New note</button>
       <nav id="notes" aria-label="Notes"></nav>
+      <button id="about">About</button>
     </aside>
     <div id="workspace">
       <header>
@@ -41,5 +42,16 @@
         <span>App delay, screen not included: <b id="m-delay">-</b></span>
       </footer>
     </div>
+    <dialog id="about-box" aria-labelledby="about-title">
+      <h2 id="about-title">NoteTake <span id="version"></span></h2>
+      <p>Copyright © 2026 Al2as (Al'two'as)</p>
+      <p>
+        This is free software under the GNU Affero General Public License, version 3. You may share and change it under
+        that licence, as long as you keep the credit to the original author. It comes with no warranty.
+      </p>
+      <p>The full terms are in LICENSE.txt and NOTICE.txt in the app's folder. Source code:</p>
+      <p class="link">https://github.com/justAnotherAl2as/NoteTake</p>
+      <form method="dialog"><button>Close</button></form>
+    </dialog>
   </body>
 </html>
