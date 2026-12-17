@@ -1,7 +1,7 @@
 mod eyedropper;
 mod notes;
 
-use notes::{NoteList, Notes};
+use notes::{NoteFiles, NoteList, Notes, PageFile};
 use std::path::PathBuf;
 use tauri::{Manager, State};
 
@@ -11,18 +11,39 @@ fn list_notes(notes: State<Notes>) -> Result<NoteList, String> {
 }
 
 #[tauri::command]
-fn load_note(notes: State<Notes>, id: &str) -> Result<String, String> {
+fn load_note(notes: State<Notes>, id: &str) -> Result<NoteFiles, String> {
     notes.load(id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn save_note(notes: State<Notes>, id: &str, content: &str) -> Result<(), String> {
-    notes.save(id, content).map_err(|e| e.to_string())
+fn load_meta(notes: State<Notes>, id: &str) -> Result<String, String> {
+    notes.load_meta(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn load_legacy(notes: State<Notes>, id: &str) -> Result<String, String> {
+    notes.load_legacy(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_note(notes: State<Notes>, id: &str, meta: &str, pages: Vec<PageFile>) -> Result<(), String> {
+    notes.save(id, meta, &pages).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn trash_note(notes: State<Notes>, id: &str) -> Result<(), String> {
     notes.trash(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn retire_legacy(notes: State<Notes>, id: &str) -> Result<(), String> {
+    notes.retire_legacy(id).map_err(|e| e.to_string())
+}
+
+/// Tests set NOTETAKE_TEST so menus can be checked without clicking native menus.
+#[tauri::command]
+fn test_mode() -> bool {
+    std::env::var_os("NOTETAKE_TEST").is_some()
 }
 
 /// Waits for one click anywhere on the screen and returns the color there, or None if cancelled.
@@ -51,8 +72,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_notes,
             load_note,
+            load_meta,
+            load_legacy,
             save_note,
             trash_note,
+            retire_legacy,
+            test_mode,
             pick_screen_color,
             screen_color_at_cursor
         ])

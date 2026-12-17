@@ -11,8 +11,14 @@ button[aria-pressed="true"]:not(.swatch) { background: var(--accent); border-col
 /* Note list */
 aside { flex: 0 0 200px; display: flex; flex-direction: column; gap: 12px; padding: 12px; background: #fff; border-right: 1px solid var(--line); overflow-y: auto; }
 nav { display: flex; flex-direction: column; gap: 2px; }
-nav button { flex: none; border-color: transparent; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-nav button[aria-current] { background: #e4ebf9; font-weight: 600; }
+nav h2 { margin: 8px 0 2px; padding: 0 10px; color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.note-item { display: flex; align-items: center; border-radius: 6px; }
+.note-item[aria-current] { background: #e4ebf9; }
+.note-item[aria-current] .open { font-weight: 600; }
+.note-item button { border-color: transparent; background: transparent; }
+.note-item .open { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-item .more { flex: none; padding: 2px 6px; color: var(--muted); opacity: 0; }
+.note-item:is(:hover, :focus-within, [aria-current]) .more { opacity: 1; }
 #about { margin-top: auto; border-color: transparent; color: var(--muted); }
 
 /* Toolbar */
@@ -20,6 +26,8 @@ nav button[aria-current] { background: #e4ebf9; font-weight: 600; }
 header { position: sticky; top: 0; z-index: 3; background: #fff; border-bottom: 1px solid var(--line); padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .group { display: flex; gap: 6px; align-items: center; }
 #size { width: 80px; }
+.number { width: 64px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; font-variant-numeric: tabular-nums; }
+.number:invalid { border-color: #b3261e; }
 .swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px var(--line); }
 .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
 .swatch.custom { background: radial-gradient(circle, var(--current) 0 38%, transparent 40%), conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
@@ -44,9 +52,8 @@ header { position: sticky; top: 0; z-index: 3; background: #fff; border-bottom: 
 main { max-width: 900px; margin: 0 auto; padding: 24px 16px; }
 #title { width: 100%; border: 0; background: transparent; padding: 0; margin-bottom: 16px; font-size: 28px; font-weight: 600; outline: 0; }
 #pages { display: flex; flex-direction: column; gap: 8px; }
-.page { --scale: 1; position: relative; width: 100%; aspect-ratio: 1000 / 1414; background: #fff; box-shadow: 0 1px 4px rgb(29 36 51 / .16); touch-action: none; cursor: crosshair; }
+.page { --scale: 1; position: relative; width: 100%; aspect-ratio: 1000 / 1414; background: #fff; box-shadow: 0 1px 4px rgb(29 36 51 / .16); touch-action: none; cursor: var(--ink-cursor, crosshair); }
 .pen-used .page { touch-action: pan-x pan-y; }
-body[data-tool="text"] .page { cursor: text; }
 .page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .page canvas.live { pointer-events: none; mix-blend-mode: multiply; }
 .page-bar { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 16px; color: var(--muted); font-size: 13px; }
@@ -66,9 +73,19 @@ body[data-tool="text"] .textbox:is(:hover, :focus-within) :is(.handle, .remove) 
 footer { max-width: 900px; margin: 0 auto 32px; color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 0 16px; }
 footer b { color: var(--ink); font-variant-numeric: tabular-nums; }
 
+/* In-app dialogs */
+dialog.ask { width: min(420px, 90vw); }
+dialog.ask h2 { font-size: 18px; margin-bottom: 8px; }
+dialog.ask p { margin: 0 0 16px; color: var(--muted); }
+dialog.ask label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
+dialog.ask input { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+dialog.ask .buttons { display: flex; flex-direction: row-reverse; gap: 8px; }
+dialog.ask .buttons button:first-child { background: var(--accent); border-color: var(--accent); color: #fff; }
+dialog.ask .buttons button.danger { background: #b3261e; border-color: #b3261e; }
+
 /* About */
 dialog { max-width: 480px; border: 1px solid var(--line); border-radius: 8px; padding: 24px; color: var(--ink); }
 dialog::backdrop { background: rgb(29 36 51 / .4); }
 dialog h2 { margin: 0; }
-dialog form { text-align: right; }
+#about-box form { text-align: right; }
 .link { user-select: all; overflow-wrap: anywhere; }

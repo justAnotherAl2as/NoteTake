@@ -1,10 +1,13 @@
-//! Stores each note as one JSON file. Deleted notes move to a trash folder.
+//! Each note is a folder: `note.json` (title, paper, page order) and one file per page in `pages/`.
+//! Saving rewrites only the pages that changed. Deleted notes move to a trash folder.
+//! Notes saved by version 0.2.0 were single files (`<id>.json`). They are listed as "legacy", so the app
+//! can convert them and then retire the old file to the trash folder.
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Result, Write};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct Notes {
     notes: PathBuf,
@@ -15,7 +18,9 @@ pub struct Notes {
 pub struct Summary {
     id: String,
     title: String,
+    pinned: bool,
     modified: u64,
+    legacy: bool,
 }
 
 #[derive(Serialize)]
@@ -24,11 +29,37 @@ pub struct NoteList {
     unreadable: Vec<String>,
 }
 
+#[derive(Serialize)]
+pub struct NoteFiles {
+    meta: String,
+    pages: Vec<String>,
+}
+
 #[derive(Deserialize)]
-struct Header {
+pub struct PageFile {
+    id: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct Meta {
+    id: String,
+    title: String,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    pages: Vec<String>,
+}
+
+/// The parts of a 0.2.0 note file that the list needs. Its pages are full objects, not ids.
+#[derive(Deserialize)]
+struct LegacyHeader {
     id: String,
     title: String,
 }
+
+const META: &str = "note.json";
+const PAGES: &str = "pages";
 
 impl Notes {
     pub fn open(folder: PathBuf) -> Result<Self> {
@@ -38,103 +69,245 @@ impl Notes {
         Ok(store)
     }
 
-    /// Newest first. Files that cannot be read are reported instead of hidden.
+    /// Newest first. Notes that cannot be read are reported instead of hidden.
     pub fn list(&self) -> Result<NoteList> {
         let mut list = NoteList { notes: vec![], unreadable: vec![] };
         for entry in fs::read_dir(&self.notes)? {
             let path = entry?.path();
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
-            }
-            match summary(&path) {
-                Ok(s) => list.notes.push(s),
-                Err(_) => {
-                    list.unreadable.push(path.file_name().unwrap_or_default().to_string_lossy().into())
+            let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let summary = if path.is_dir() {
+                if check_id(&name).is_err() {
+                    continue;
                 }
+                self.folder_summary(&path)
+            } else if path.extension().is_some_and(|e| e == "json") {
+                legacy_summary(&path)
+            } else {
+                continue; // Temporary files from an interrupted save.
+            };
+            match summary {
+                Ok(s) => list.notes.push(s),
+                Err(_) => list.unreadable.push(name),
             }
         }
         list.notes.sort_by_key(|n| std::cmp::Reverse(n.modified));
         Ok(list)
     }
 
-    pub fn load(&self, id: &str) -> Result<String> {
-        fs::read_to_string(self.notes.join(file_name(id)?))
+    /// The note file and its pages, in page order.
+    pub fn load(&self, id: &str) -> Result<NoteFiles> {
+        let folder = self.folder(id)?;
+        let meta = fs::read_to_string(folder.join(META))?;
+        let parsed: Meta = serde_json::from_str(&meta)?;
+        let pages = parsed
+            .pages
+            .iter()
+            .map(|page| fs::read_to_string(folder.join(PAGES).join(page_file(page)?)))
+            .collect::<Result<_>>()?;
+        Ok(NoteFiles { meta, pages })
     }
 
-    /// Writes to a temporary file first, so a crash cannot leave half a note behind.
-    pub fn save(&self, id: &str, content: &str) -> Result<()> {
-        let path = self.notes.join(file_name(id)?);
-        let temporary = path.with_extension("tmp");
-        let mut file = File::create(&temporary)?;
-        file.write_all(content.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(temporary, path)
+    pub fn load_meta(&self, id: &str) -> Result<String> {
+        fs::read_to_string(self.folder(id)?.join(META))
+    }
+
+    pub fn load_legacy(&self, id: &str) -> Result<String> {
+        fs::read_to_string(self.notes.join(page_file(id)?))
+    }
+
+    /// Writes the given pages, then the note file, then removes page files the note no longer lists.
+    /// Pages go first, so the note file never points at a page that is not on disk.
+    pub fn save(&self, id: &str, meta: &str, pages: &[PageFile]) -> Result<()> {
+        let parsed: Meta = serde_json::from_str(meta)?;
+        if parsed.id != id {
+            return Err(invalid("the note file belongs to another note"));
+        }
+        let folder = self.folder(id)?;
+        let page_folder = folder.join(PAGES);
+        fs::create_dir_all(&page_folder)?;
+        for page in pages {
+            if !parsed.pages.contains(&page.id) {
+                return Err(invalid("the page is not part of the note"));
+            }
+            write_atomic(&page_folder.join(page_file(&page.id)?), &page.content)?;
+        }
+        write_atomic(&folder.join(META), meta)?;
+        for entry in fs::read_dir(&page_folder)? {
+            let path = entry?.path();
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let listed = path.extension().is_some_and(|e| e == "json") && parsed.pages.iter().any(|p| *p == stem);
+            if !listed {
+                fs::remove_file(&path)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn trash(&self, id: &str) -> Result<()> {
-        let name = file_name(id)?;
+        let folder = self.folder(id)?;
+        if folder.is_dir() {
+            let mut target = self.trash.join(id);
+            if target.exists() {
+                target = self.trash.join(format!("{id}-{}", now()));
+            }
+            return fs::rename(folder, target);
+        }
+        self.retire_legacy(id)
+    }
+
+    /// Moves a converted 0.2.0 note file to the trash folder, as a backup.
+    pub fn retire_legacy(&self, id: &str) -> Result<()> {
+        let name = page_file(id)?;
         fs::rename(self.notes.join(&name), self.trash.join(&name))
     }
-}
 
-/// Only accepts UUIDs, so an id can never point outside the notes folder.
-fn file_name(id: &str) -> Result<String> {
-    if id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
-        Ok(format!("{id}.json"))
-    } else {
-        Err(Error::new(ErrorKind::InvalidInput, "invalid note id"))
+    fn folder(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.notes.join(check_id(id)?))
+    }
+
+    fn folder_summary(&self, folder: &Path) -> Result<Summary> {
+        let meta: Meta = serde_json::from_str(&fs::read_to_string(folder.join(META))?)?;
+        if folder.file_name() != Some(meta.id.as_ref()) {
+            return Err(Error::new(ErrorKind::InvalidData, "folder name does not match the note"));
+        }
+        // The newest file counts, because a save may rewrite only one page.
+        let mut modified = modified_ms(&folder.join(META))?;
+        if let Ok(pages) = fs::read_dir(folder.join(PAGES)) {
+            for page in pages.flatten() {
+                modified = modified.max(modified_ms(&page.path()).unwrap_or(0));
+            }
+        }
+        Ok(Summary { id: meta.id, title: meta.title, pinned: meta.pinned, modified, legacy: false })
     }
 }
 
-fn summary(path: &Path) -> Result<Summary> {
-    let header: Header = serde_json::from_str(&fs::read_to_string(path)?)?;
-    if path.file_name() != Some(file_name(&header.id)?.as_ref()) {
+fn legacy_summary(path: &Path) -> Result<Summary> {
+    let meta: LegacyHeader = serde_json::from_str(&fs::read_to_string(path)?)?;
+    if path.file_name() != Some(page_file(&meta.id)?.as_ref()) {
         return Err(Error::new(ErrorKind::InvalidData, "file name does not match the note"));
     }
-    let modified = fs::metadata(path)?.modified()?;
-    let modified = modified.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    Ok(Summary { id: header.id, title: header.title, modified })
+    Ok(Summary { id: meta.id, title: meta.title, pinned: false, modified: modified_ms(path)?, legacy: true })
+}
+
+fn invalid(message: &str) -> Error {
+    Error::new(ErrorKind::InvalidInput, message.to_string())
+}
+
+/// Only accepts UUIDs, so an id can never point outside its folder.
+fn check_id(id: &str) -> Result<&str> {
+    if id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        Ok(id)
+    } else {
+        Err(invalid("invalid id"))
+    }
+}
+
+fn page_file(id: &str) -> Result<String> {
+    Ok(format!("{}.json", check_id(id)?))
+}
+
+/// Writes to a temporary file first, so a crash cannot leave half a file behind.
+fn write_atomic(path: &Path, content: &str) -> Result<()> {
+    let temporary = path.with_extension("tmp");
+    let mut file = File::create(&temporary)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(temporary, path)
+}
+
+fn modified_ms(path: &Path) -> Result<u64> {
+    let time = fs::metadata(path)?.modified()?;
+    Ok(time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64))
+}
+
+fn now() -> u128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ID: &str = "11111111-2222-4333-8444-555555555555";
+    const NOTE: &str = "11111111-2222-4333-8444-555555555555";
+    const PAGE_A: &str = "aaaaaaaa-2222-4333-8444-555555555555";
+    const PAGE_B: &str = "bbbbbbbb-2222-4333-8444-555555555555";
 
     fn store(name: &str) -> Notes {
         let folder = std::env::temp_dir().join(format!("notetake-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
         Notes::open(folder).unwrap()
     }
+    fn meta(title: &str, pages: &[&str]) -> String {
+        format!(r#"{{"id":"{NOTE}","title":"{title}","pinned":true,"pages":{}}}"#, serde_json::to_string(pages).unwrap())
+    }
+    fn page(id: &str, content: &str) -> PageFile {
+        PageFile { id: id.into(), content: content.into() }
+    }
 
     #[test]
-    fn saves_replaces_lists_and_trashes() {
-        let store = store("basic");
-        let content = |title: &str| format!(r#"{{"id":"{ID}","title":"{title}"}}"#);
-        store.save(ID, &content("First")).unwrap();
-        store.save(ID, &content("Second")).unwrap();
-        assert_eq!(store.load(ID).unwrap(), content("Second"));
+    fn saves_only_given_pages_and_lists() {
+        let store = store("save");
+        store.save(NOTE, &meta("First", &[PAGE_A, PAGE_B]), &[page(PAGE_A, "a1"), page(PAGE_B, "b1")]).unwrap();
+        store.save(NOTE, &meta("Second", &[PAGE_A, PAGE_B]), &[page(PAGE_B, "b2")]).unwrap();
+        let files = store.load(NOTE).unwrap();
+        assert_eq!(files.pages, ["a1", "b2"]);
         let list = store.list().unwrap();
-        assert_eq!((list.notes.len(), list.notes[0].title.as_str()), (1, "Second"));
-
-        store.trash(ID).unwrap();
-        assert!(store.list().unwrap().notes.is_empty());
-        assert!(store.trash.join(format!("{ID}.json")).exists());
+        assert_eq!(list.notes.len(), 1);
+        assert_eq!((list.notes[0].title.as_str(), list.notes[0].pinned, list.notes[0].legacy), ("Second", true, false));
     }
 
     #[test]
-    fn rejects_ids_that_are_paths() {
+    fn removes_pages_the_note_no_longer_lists() {
+        let store = store("cleanup");
+        store.save(NOTE, &meta("x", &[PAGE_A, PAGE_B]), &[page(PAGE_A, "a"), page(PAGE_B, "b")]).unwrap();
+        store.save(NOTE, &meta("x", &[PAGE_B]), &[]).unwrap();
+        assert_eq!(store.load(NOTE).unwrap().pages, ["b"]);
+        assert!(!store.notes.join(NOTE).join(PAGES).join(format!("{PAGE_A}.json")).exists());
+    }
+
+    #[test]
+    fn rejects_bad_ids_and_pages_outside_the_note() {
         let store = store("ids");
-        for id in ["", "../secret", "..\\..\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "CON"] {
-            assert!(store.save(id, "{}").is_err());
-        }
+        assert!(store.save("../x", &meta("x", &[]), &[]).is_err());
+        assert!(store.save(NOTE, &meta("x", &[PAGE_A]), &[page("../../evil", "x")]).is_err());
+        assert!(store.save(NOTE, &meta("x", &[PAGE_A]), &[page(PAGE_B, "x")]).is_err());
+        let other = r#"{"id":"22222222-2222-4333-8444-555555555555","title":"x","pages":[]}"#;
+        assert!(store.save(NOTE, other, &[]).is_err());
     }
 
     #[test]
-    fn reports_damaged_files() {
+    fn trashes_note_folders() {
+        let store = store("trash");
+        store.save(NOTE, &meta("x", &[PAGE_A]), &[page(PAGE_A, "a")]).unwrap();
+        store.trash(NOTE).unwrap();
+        assert!(store.list().unwrap().notes.is_empty());
+        assert!(store.trash.join(NOTE).join(META).exists());
+    }
+
+    #[test]
+    fn lists_and_retires_legacy_files() {
+        let store = store("legacy");
+        let old = format!(
+            r#"{{"format":2,"id":"{NOTE}","title":"Old","paper":"lined","pages":[{{"id":"p","strokes":[],"texts":[]}}]}}"#
+        );
+        fs::write(store.notes.join(format!("{NOTE}.json")), &old).unwrap();
+        let list = store.list().unwrap();
+        assert!(list.notes[0].legacy);
+        assert_eq!(store.load_legacy(NOTE).unwrap(), old);
+        store.retire_legacy(NOTE).unwrap();
+        assert!(store.list().unwrap().notes.is_empty());
+        assert!(store.trash.join(format!("{NOTE}.json")).exists());
+    }
+
+    #[test]
+    fn reports_damaged_notes() {
         let store = store("damaged");
+        fs::create_dir_all(store.notes.join(NOTE)).unwrap();
+        fs::write(store.notes.join(NOTE).join(META), "{").unwrap();
         fs::write(store.notes.join("broken.json"), "{").unwrap();
-        assert_eq!(store.list().unwrap().unreadable, ["broken.json"]);
+        let mut unreadable = store.list().unwrap().unreadable;
+        unreadable.sort();
+        assert_eq!(unreadable, [NOTE, "broken.json"]);
     }
 }

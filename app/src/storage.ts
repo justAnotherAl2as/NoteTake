@@ -1,26 +1,48 @@
 // Note files on this device. The Rust side (src-tauri/src/notes.rs) does the reading and writing.
 import { invoke } from "@tauri-apps/api/core";
-import { isNote, type Note } from "./note.ts";
+import type { Note, Page } from "./note.ts";
+import { fromStored, toMeta, toStoredPage, type StoredMeta } from "./noteFile.ts";
 
 export interface NoteSummary {
   id: string;
   title: string;
+  pinned: boolean;
   modified: number;
+  /** Saved by version 0.2.0 or earlier, in the old single-file format. */
+  legacy: boolean;
 }
 export interface NoteList {
   notes: NoteSummary[]; // Newest first.
-  unreadable: string[]; // Names of files that could not be read.
+  unreadable: string[]; // Names of notes that could not be read.
 }
 
 export const listNotes = () => invoke<NoteList>("list_notes");
 export const trashNote = (id: string) => invoke<void>("trash_note", { id });
-export const saveNote = (note: Note) => invoke<void>("save_note", { id: note.id, content: JSON.stringify(note) });
+export const loadLegacy = (id: string) => invoke<string>("load_legacy", { id });
+export const retireLegacy = (id: string) => invoke<void>("retire_legacy", { id });
+
+/**
+ * Saves the note file and the given pages. Not async on purpose: everything is turned into text before
+ * this returns, so edits made while the save is running belong to the next save.
+ */
+export function saveNote(note: Note, pages: Page[]): Promise<void> {
+  const meta = JSON.stringify(toMeta(note));
+  const files = pages.map(p => ({ id: p.id, content: JSON.stringify(toStoredPage(p)) }));
+  return invoke<void>("save_note", { id: note.id, meta, pages: files });
+}
 
 export async function loadNote(id: string): Promise<Note> {
-  const note: unknown = JSON.parse(await invoke<string>("load_note", { id }));
-  if (isNote(note) && note.id === id) return note;
-  if ((note as { format?: unknown } | null)?.format === 1) {
-    throw new Error("This note was made by a test version from before pages existed, so it can't be opened.");
-  }
-  throw new Error("The note file is damaged.");
+  const files = await invoke<{ meta: string; pages: string[] }>("load_note", { id });
+  const note = fromStored(JSON.parse(files.meta), files.pages.map(p => JSON.parse(p)));
+  if (note.id !== id) throw new Error("The note file is damaged.");
+  return note;
+}
+
+export async function loadMeta(id: string): Promise<StoredMeta> {
+  return JSON.parse(await invoke<string>("load_meta", { id }));
+}
+
+/** Changes only the note file, for notes that are not open. */
+export function saveMeta(meta: StoredMeta): Promise<void> {
+  return invoke<void>("save_note", { id: meta.id, meta: JSON.stringify(meta), pages: [] });
 }

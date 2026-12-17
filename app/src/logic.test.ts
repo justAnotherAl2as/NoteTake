@@ -69,3 +69,54 @@ test("undo and redo, and a new change clears redo", () => {
   assert.equal(history.canRedo, false);
   assert.equal(value, 5);
 });
+
+test("pages are stored with compact points and read back the same", async () => {
+  const { decodePoints, encodePoints, fromStored, toMeta, toStoredPage } = await import("./noteFile.ts");
+  const note = newNote();
+  const stroke = newStroke("pen", "#000000", 3);
+  for (let i = 0; i < 200; i++) stroke.points.push([+(100 + i * 1.3).toFixed(1), +(200 + Math.sin(i / 9) * 40).toFixed(1), +(0.3 + (i % 50) / 100).toFixed(2)]);
+  note.pages[0].strokes.push(stroke);
+  note.pages[0].texts.push({ ...newTextBox(50, 60, "#112233", 18), text: "Hi" });
+  const meta = JSON.parse(JSON.stringify(toMeta(note)));
+  const page = JSON.parse(JSON.stringify(toStoredPage(note.pages[0])));
+  assert.deepEqual(fromStored(meta, [page]), note);
+  assert.deepEqual(decodePoints(encodePoints(stroke.points)), stroke.points);
+  const compact = JSON.stringify(encodePoints(stroke.points)).length;
+  const plain = JSON.stringify(stroke.points).length;
+  assert.ok(compact * 2 < plain, `compact ${compact} bytes vs plain ${plain} bytes`);
+});
+
+test("damaged page files are rejected", async () => {
+  const { fromStored, toMeta, toStoredPage } = await import("./noteFile.ts");
+  const note = newNote();
+  const meta = toMeta(note);
+  const page = toStoredPage(note.pages[0]);
+  assert.throws(() => fromStored(meta, []));
+  assert.throws(() => fromStored({ ...meta, format: 2 }, [page]));
+  assert.throws(() => fromStored(meta, [{ ...page, id: "other" }]));
+  assert.throws(() => fromStored(meta, [{ ...page, strokes: [{ id: "s", tool: "pen", color: "#000000", size: 3, points: [1, 2] }] }]));
+});
+
+test("0.2.0 notes are converted, anything else is not", async () => {
+  const { upgradeFromV2 } = await import("./noteFile.ts");
+  const stroke = { id: "s", tool: "pen", color: "#000000", size: 3, points: [[10.123, 20, 0.5555]] };
+  const old = { format: 2, id: "n", title: "Old", paper: "grid", pages: [{ id: "p", strokes: [stroke], texts: [] }] };
+  const note = upgradeFromV2(old);
+  assert.equal(note?.format, 3);
+  assert.equal(note?.pinned, false);
+  assert.deepEqual(note?.pages[0].strokes[0].points, [[10.1, 20, 0.56]]);
+  assert.equal(upgradeFromV2({ format: 1, id: "n", title: "", blocks: [] }), null);
+  assert.equal(upgradeFromV2({ ...old, paper: "dots" }), null);
+});
+
+test("copies get new ids and keep the content", async () => {
+  const { copyNote } = await import("./noteFile.ts");
+  const note = newNote();
+  note.pinned = true;
+  const copy = copyNote(note, "Copy");
+  assert.notEqual(copy.id, note.id);
+  assert.notEqual(copy.pages[0].id, note.pages[0].id);
+  assert.equal(copy.pinned, false);
+  assert.equal(copy.title, "Copy");
+  assert.ok(isNote(copy));
+});

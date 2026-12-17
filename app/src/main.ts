@@ -2,10 +2,16 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createColorPicker } from "./color.ts";
+import { inkCursor } from "./cursor.ts";
+import { ask, askText } from "./dialog.ts";
 import { Editor } from "./editor.ts";
-import { PAPERS, newNote, type Note, type Paper } from "./note.ts";
+import { menuPoint, showMenu } from "./menu.ts";
+import { PAGE_WIDTH, PAPERS, PEN_SIZES, TEXT_SIZES, clamp, newNote, type Note, type Paper } from "./note.ts";
+import { copyNote, upgradeFromV2 } from "./noteFile.ts";
 import type { PenReport, Settings, Tool } from "./page.ts";
-import { listNotes, loadNote, saveNote, trashNote, type NoteSummary } from "./storage.ts";
+import {
+  listNotes, loadLegacy, loadMeta, loadNote, retireLegacy, saveMeta, saveNote, trashNote, type NoteSummary,
+} from "./storage.ts";
 
 const PRESETS = { Black: "#1d2433", Blue: "#2257c4", Red: "#c62828", Green: "#2e7d32", Yellow: "#ffd400" };
 const SAVE_DELAY_MS = 500;
@@ -18,6 +24,7 @@ const settings: Settings = {
   textSize: 20,
 };
 let notes: NoteSummary[] = [];
+const errorText = (error: unknown) => `${error}`.replace(/^Error: /, "");
 
 /* ---------- Saving ---------- */
 
@@ -44,65 +51,188 @@ async function flush(): Promise<boolean> {
   saving = saving.then(async () => {
     if (!unsaved) return;
     unsaved = false;
-    const note = editor.note;
+    const changes = editor.takeChanges();
     try {
-      await saveNote(note);
-      notes = [{ id: note.id, title: note.title, modified: Date.now() }, ...notes.filter(n => n.id !== note.id)];
-      renderList();
+      await saveNote(changes.note, changes.pages);
+      editor.saved(changes);
+      remember(changes.note);
       if (!unsaved) setStatus("Saved on this device");
     } catch (error) {
+      editor.saveFailed(changes);
       unsaved = true;
-      setStatus(`Not saved: ${error}`, true);
+      setStatus(`Not saved: ${errorText(error)}`, true);
     }
   });
   await saving;
   return !unsaved;
 }
 
-/* ---------- Notes ---------- */
+/* ---------- Note list ---------- */
+
+function remember(note: Note) {
+  const summary = { id: note.id, title: note.title, pinned: note.pinned, modified: Date.now(), legacy: false };
+  notes = [summary, ...notes.filter(n => n.id !== note.id)];
+  renderList();
+}
+const summary = (id: string) => notes.find(n => n.id === id);
+const nameOf = (n: { title: string }) => n.title || "Untitled note";
 
 function renderList() {
-  get("notes").replaceChildren(...notes.map(n => {
-    const button = document.createElement("button");
-    button.textContent = n.title || "Untitled note";
-    if (n.id === editor.note.id) button.setAttribute("aria-current", "true");
-    button.addEventListener("click", () => void openNote(n.id));
-    return button;
-  }));
+  const item = (n: NoteSummary) => {
+    const row = document.createElement("div");
+    row.className = "note-item";
+    if (n.id === editor.note.id) row.setAttribute("aria-current", "true");
+    const open = document.createElement("button");
+    open.className = "open";
+    open.textContent = nameOf(n);
+    open.addEventListener("click", () => void openNote(n.id));
+    const more = document.createElement("button");
+    more.className = "more";
+    more.textContent = "⋯";
+    more.title = "More options";
+    more.setAttribute("aria-label", `More options for ${nameOf(n)}`);
+    more.addEventListener("click", () => noteMenu(n.id, more));
+    row.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      noteMenu(n.id, more, e);
+    });
+    row.append(open, more);
+    return row;
+  };
+  const heading = (text: string) => {
+    const h = document.createElement("h2");
+    h.textContent = text;
+    return h;
+  };
+  const pinned = notes.filter(n => n.pinned);
+  const others = notes.filter(n => !n.pinned);
+  get("notes").replaceChildren(
+    ...(pinned.length ? [heading("Pinned"), ...pinned.map(item)] : []),
+    ...(pinned.length && others.length ? [heading("Notes")] : []),
+    ...others.map(item),
+  );
 }
-function show(note: Note) {
-  editor.show(note);
+
+function noteMenu(id: string, anchor: Element, e?: MouseEvent) {
+  const n = summary(id);
+  if (!n) return;
+  void showMenu([
+    { text: n.pinned ? "Unpin" : "Pin to top", action: () => void setPinned(id, !n.pinned) },
+    { text: "Rename…", action: () => void renameNote(id) },
+    { text: "Duplicate", action: () => void duplicateNote(id) },
+    "separator",
+    { text: "Delete…", action: () => void deleteNote(id) },
+  ], e ? menuPoint(e, anchor) : { x: anchor.getBoundingClientRect().left, y: anchor.getBoundingClientRect().bottom });
+}
+
+/** Changes the title or pin of any note. The open note goes through the editor, others are changed on disk. */
+async function changeNote(id: string, patch: { title?: string; pinned?: boolean }) {
+  try {
+    if (id === editor.note.id) {
+      if (patch.title !== undefined) editor.setTitle(patch.title);
+      if (patch.pinned !== undefined) editor.setPinned(patch.pinned);
+      if (!(await flush())) return;
+    } else {
+      const meta = { ...(await loadMeta(id)), ...patch };
+      await saveMeta(meta);
+    }
+    notes = notes.map(n => (n.id === id ? { ...n, ...patch } : n));
+    renderList();
+  } catch (error) {
+    setStatus(`Could not change the note: ${errorText(error)}`, true);
+  }
+}
+const setPinned = (id: string, pinned: boolean) => changeNote(id, { pinned });
+
+async function renameNote(id: string) {
+  const n = summary(id);
+  if (!n) return;
+  const title = await askText({ title: "Rename note", label: "Name", value: n.title, confirm: "Rename" });
+  if (title !== null) await changeNote(id, { title });
+}
+
+async function duplicateNote(id: string) {
+  if (!(await flush())) return;
+  try {
+    const source = id === editor.note.id ? editor.note : await loadNote(id);
+    const copy = copyNote(source, `${nameOf(source)} (copy)`);
+    await saveNote(copy, copy.pages);
+    show(copy, true);
+    remember(copy);
+    setStatus("Copy made");
+  } catch (error) {
+    setStatus(`Could not copy the note: ${errorText(error)}`, true);
+  }
+}
+
+async function deleteNote(id: string) {
+  const n = id === editor.note.id ? editor.note : summary(id);
+  if (!n) return;
+  const confirmed = await ask({
+    title: `Delete "${nameOf(n)}"?`,
+    message: "The note moves to NoteTake's trash folder.",
+    confirm: "Delete",
+    danger: true,
+  });
+  if (!confirmed || !(await flush())) return;
+  const isOpen = id === editor.note.id;
+  try {
+    if (summary(id)) await trashNote(id);
+    notes = notes.filter(other => other.id !== id);
+    if (isOpen) await openFirst();
+    renderList();
+    setStatus("Note deleted");
+  } catch (error) {
+    // Never leave a deleted note on screen, because the next edit would save it again.
+    if (isOpen && !summary(id)) show(newNote(), false);
+    setStatus(errorText(error), true);
+  }
+}
+
+/* ---------- Opening notes ---------- */
+
+function show(note: Note, saved: boolean) {
+  editor.show(note, saved);
   renderList();
   updateControls();
+  updateCursor();
 }
 async function openNote(id: string) {
   if (id === editor.note.id || !(await flush())) return;
   try {
-    show(await loadNote(id));
+    show(await loadNote(id), true);
     setStatus("Saved on this device");
   } catch (error) {
-    setStatus(`${error}`.replace(/^Error: /, ""), true);
+    setStatus(summary(id)?.legacy
+      ? "This note is from an early test version and can't be opened."
+      : `Could not open the note: ${errorText(error)}`, true);
   }
+}
+async function openFirst() {
+  const first = notes.find(n => n.pinned && !n.legacy) ?? notes.find(n => !n.legacy);
+  show(first ? await loadNote(first.id) : newNote(), Boolean(first));
 }
 async function createNote() {
   if (!(await flush())) return;
-  show(newNote());
+  show(newNote(), false);
   setStatus("New note, saved once you change it");
 }
-async function deleteNote() {
-  const { id, title } = editor.note;
-  if (!confirm(`Delete "${title || "Untitled note"}"? The file moves to NoteTake's trash folder.`)) return;
-  if (!(await flush())) return;
-  try {
-    if (notes.some(n => n.id === id)) await trashNote(id);
-    notes = notes.filter(n => n.id !== id);
-    show(notes.length ? await loadNote(notes[0].id) : newNote());
-    setStatus("Note deleted");
-  } catch (error) {
-    // Never leave a deleted note on screen, because the next edit would save it again.
-    if (!notes.some(n => n.id === id)) show(newNote());
-    setStatus(`${error}`, true);
+
+/** Converts notes saved by 0.2.0. The old file is kept in the trash folder as a backup. */
+async function convertOldNotes(): Promise<string[]> {
+  const failed: string[] = [];
+  for (const n of notes.filter(n => n.legacy)) {
+    try {
+      const note = upgradeFromV2(JSON.parse(await loadLegacy(n.id)));
+      if (!note) throw new Error("unknown format");
+      await saveNote(note, note.pages);
+      await retireLegacy(n.id);
+      n.legacy = false;
+    } catch {
+      failed.push(nameOf(n));
+    }
   }
+  return failed;
 }
 
 /* ---------- Toolbar ---------- */
@@ -114,6 +244,11 @@ function updateControls() {
   get<HTMLButtonElement>("undo").disabled = !editor.canUndo;
   get<HTMLButtonElement>("redo").disabled = !editor.canRedo;
   get<HTMLSelectElement>("paper").value = editor.note.paper;
+}
+function updateCursor() {
+  const page = document.querySelector(".page");
+  const scale = page ? page.clientWidth / PAGE_WIDTH : 1;
+  document.body.style.setProperty("--ink-cursor", inkCursor(settings, scale));
 }
 function setTool(tool: Tool) {
   settings.tool = tool;
@@ -139,6 +274,7 @@ function updateColors() {
   custom.style.setProperty("--current", color);
   custom.setAttribute("aria-pressed", String(!matched));
   custom.title = `More colors (now ${color})`;
+  updateCursor();
 }
 function showReport({ input, pressure, speed }: PenReport) {
   get("m-type").textContent = input || "unknown";
@@ -148,6 +284,24 @@ function showReport({ input, pressure, speed }: PenReport) {
   } else {
     get("m-pressure").textContent = pressure === null ? "not a pen" : pressure.toFixed(2);
   }
+}
+
+/** A slider and a number field that stay in step. Invalid numbers are put back when the field is left. */
+function sizeControl(slider: HTMLInputElement | null, field: HTMLInputElement, range: { min: number; max: number },
+  step: number, value: () => number, set: (v: number) => void) {
+  const apply = (raw: number, from: HTMLInputElement) => {
+    if (!Number.isFinite(raw)) return;
+    const v = clamp(Math.round(raw / step) * step, range.min, range.max);
+    set(v);
+    if (slider && from !== slider) slider.value = String(v);
+    if (from !== field) field.value = String(v);
+    updateCursor();
+  };
+  slider?.addEventListener("input", () => apply(slider.valueAsNumber, slider));
+  field.addEventListener("input", () => {
+    if (field.validity.valid) apply(field.valueAsNumber, field);
+  });
+  field.addEventListener("change", () => { field.value = String(value()); });
 }
 
 const editor = new Editor(newNote(), {
@@ -173,11 +327,12 @@ createColorPicker(get<HTMLButtonElement>("custom-color"), currentColor, setColor
 for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) {
   b.addEventListener("click", () => setTool(b.dataset.tool as Tool));
 }
+sizeControl(get("size"), get("size-number"), PEN_SIZES, 0.5, () => settings.size, v => { settings.size = v; });
+sizeControl(null, get("text-size"), TEXT_SIZES, 1, () => settings.textSize, v => { settings.textSize = v; });
 setTool("pen");
 updateControls();
+new ResizeObserver(updateCursor).observe(get("pages"));
 
-get("size").addEventListener("input", () => { settings.size = get<HTMLInputElement>("size").valueAsNumber; });
-get("text-size").addEventListener("change", () => { settings.textSize = Number(get<HTMLSelectElement>("text-size").value); });
 get("paper").addEventListener("change", () => {
   const paper = get<HTMLSelectElement>("paper").value as Paper;
   if (PAPERS.includes(paper) && paper !== editor.note.paper) editor.setPaper(paper);
@@ -185,7 +340,7 @@ get("paper").addEventListener("change", () => {
 get("undo").addEventListener("click", () => editor.undo());
 get("redo").addEventListener("click", () => editor.redo());
 get("new-note").addEventListener("click", () => void createNote());
-get("delete-note").addEventListener("click", () => void deleteNote());
+get("delete-note").addEventListener("click", () => void deleteNote(editor.note.id));
 get("about").addEventListener("click", () => get<HTMLDialogElement>("about-box").showModal());
 void getVersion().then(version => { get("version").textContent = version; });
 
@@ -202,23 +357,24 @@ addEventListener("keydown", e => {
 
 void getCurrentWindow().onCloseRequested(async event => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-  if (!(await flush()) && !confirm("The latest changes could not be saved. Close anyway?")) event.preventDefault();
+  if (await flush()) return;
+  const close = await ask({
+    title: "Close without saving?",
+    message: "The latest changes could not be saved.",
+    confirm: "Close anyway",
+    danger: true,
+  });
+  if (!close) event.preventDefault();
 });
 
 try {
   const list = await listNotes();
   notes = list.notes;
-  if (notes.length && !unsaved) {
-    try {
-      show(await loadNote(notes[0].id));
-    } catch (error) {
-      renderList();
-      setStatus(`${error}`.replace(/^Error: /, ""), true);
-    }
-  } else {
-    renderList();
-  }
-  if (list.unreadable.length) setStatus(`Could not read: ${list.unreadable.join(", ")}`, true);
+  const failed = await convertOldNotes();
+  if (!unsaved) await openFirst();
+  renderList();
+  if (failed.length) setStatus(`Could not convert: ${failed.join(", ")}`, true);
+  else if (list.unreadable.length) setStatus(`Could not read: ${list.unreadable.join(", ")}`, true);
 } catch (error) {
-  setStatus(`Could not open your notes: ${error}`, true);
+  setStatus(`Could not open your notes: ${errorText(error)}`, true);
 }

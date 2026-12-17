@@ -27,10 +27,11 @@ export interface Page {
   texts: TextBox[];
 }
 export interface Note {
-  format: 2;
+  format: 3;
   id: string;
   title: string;
   paper: Paper;
+  pinned: boolean;
   pages: Page[];
 }
 
@@ -39,10 +40,14 @@ export const PAGE_WIDTH = 1000;
 export const PAGE_HEIGHT = 1414;
 export const PAPERS: readonly Paper[] = ["blank", "lined", "grid"];
 const MIN_TEXT_WIDTH = 160;
+/** Pen samples closer than this to the previous one are skipped. */
+export const MIN_POINT_DISTANCE = 0.3;
+export const PEN_SIZES = { min: 0.5, max: 30 };
+export const TEXT_SIZES = { min: 6, max: 120 };
 
-const newId = () => crypto.randomUUID();
+export const newId = () => crypto.randomUUID();
 export const newPage = (): Page => ({ id: newId(), strokes: [], texts: [] });
-export const newNote = (): Note => ({ format: 2, id: newId(), title: "", paper: "lined", pages: [newPage()] });
+export const newNote = (): Note => ({ format: 3, id: newId(), title: "", paper: "lined", pinned: false, pages: [newPage()] });
 export const newStroke = (tool: InkTool, color: string, size: number): Stroke =>
   ({ id: newId(), tool, color, size, points: [] });
 
@@ -77,11 +82,11 @@ function isTextBox(v: unknown): v is TextBox {
     inRange(v.x, 0, PAGE_WIDTH) && inRange(v.y, 0, PAGE_HEIGHT) && inRange(v.width, 1, PAGE_WIDTH) &&
     inRange(v.size, 1, 200);
 }
-function isPage(v: unknown): v is Page {
+export function isPage(v: unknown): v is Page {
   return isObject(v) && typeof v.id === "string" && Array.isArray(v.strokes) && v.strokes.every(isStroke) &&
     Array.isArray(v.texts) && v.texts.every(isTextBox);
 }
 export function isNote(v: unknown): v is Note {
-  return isObject(v) && v.format === 2 && typeof v.id === "string" && typeof v.title === "string" &&
-    PAPERS.includes(v.paper as Paper) && Array.isArray(v.pages) && v.pages.length > 0 && v.pages.every(isPage);
+  return isObject(v) && v.format === 3 && typeof v.id === "string" && typeof v.title === "string" &&
+    typeof v.pinned === "boolean" && PAPERS.includes(v.paper as Paper) && Array.isArray(v.pages) && v.pages.length > 0 && v.pages.every(isPage);
 }

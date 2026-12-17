@@ -33,7 +33,14 @@ cargo test                      # in app/src-tauri/
 
 ## Where notes are stored
 
-Each note is one JSON file in `%APPDATA%\io.github.notetake.app\notes`. Deleted notes move to the `trash` folder next to it. Set `NOTETAKE_DATA_DIR` to use a different folder, for example when testing.
+Notes are in `%APPDATA%\io.github.notetake.app\notes`, one folder per note:
+
+- `note.json`: the title, paper style, pin and page order.
+- `pages/<page id>.json`: one file per page. Saving rewrites only the pages that changed.
+
+Pen points are stored as whole numbers, each relative to the point before, which keeps page files small. Deleted notes move to the `trash` folder. Notes from version 0.2.0 are converted on start, and the old file is kept in `trash`.
+
+Set `NOTETAKE_DATA_DIR` to use a different folder, for example when testing. `NOTETAKE_TEST` makes right-click menus testable without clicking native menus.
 
 ## Licence
 

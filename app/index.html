@@ -24,14 +24,19 @@
         <div class="group" id="colors" role="group" aria-label="Colors">
           <button id="custom-color" class="swatch custom" aria-label="More colors"></button>
         </div>
-        <label class="group">Size <input id="size" type="range" min="1" max="14" value="3" /></label>
-        <label class="group">Text
-          <select id="text-size" aria-label="Text size">
+        <div class="group">
+          <label for="size-number">Size</label>
+          <input id="size" type="range" min="0.5" max="30" step="0.5" value="3" aria-label="Pen size slider" />
+          <input id="size-number" class="number" type="number" min="0.5" max="30" step="0.5" value="3" />
+        </div>
+        <label class="group">Text size
+          <input id="text-size" class="number" type="number" min="6" max="120" step="1" value="20" list="text-sizes" />
+          <datalist id="text-sizes">
             <option value="14">Small</option>
-            <option value="20" selected>Normal</option>
+            <option value="20">Normal</option>
             <option value="28">Large</option>
             <option value="40">Heading</option>
-          </select>
+          </datalist>
         </label>
         <label class="group">Paper
           <select id="paper">

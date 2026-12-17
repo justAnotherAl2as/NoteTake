@@ -1,7 +1,7 @@
 // One paper page: ink on a canvas, with text boxes placed on top.
 import { drawPaper, drawPiece, drawStroke, touches } from "./ink.ts";
 import {
-  PAGE_HEIGHT, PAGE_WIDTH, clamp, newStroke, newTextBox,
+  MIN_POINT_DISTANCE, PAGE_HEIGHT, PAGE_WIDTH, clamp, newStroke, newTextBox,
   type InkTool, type Page, type Paper, type Stroke, type TextBox,
 } from "./note.ts";
 
@@ -35,6 +35,14 @@ interface Options {
   /** Typing in a text box: saved right away, added to undo when the box loses focus. */
   onEdit(): void;
   onReport(report: PenReport): void;
+  /** Right-click on the page. No point means "at the mouse". */
+  onPageMenu(at?: MenuPoint): void;
+  onTextMenu(actions: TextActions, at?: MenuPoint): void;
+}
+export type MenuPoint = { x: number; y: number };
+export interface TextActions {
+  remove(): void;
+  change(patch: Partial<Pick<TextBox, "color" | "size">>): void;
 }
 interface ActiveInput {
   page: Page;
@@ -46,7 +54,9 @@ interface ActiveInput {
   start: number;
 }
 
-const PEN_ERASER = 32; // Bit in PointerEvent.buttons for the eraser end of a pen.
+// Bits in PointerEvent.buttons: the eraser end of a pen, and a pen's side button.
+const PEN_ERASER = 32;
+const PEN_SIDE_BUTTON = 2;
 
 let active: ActiveInput | null = null;
 let penSeen = false;
@@ -127,7 +137,9 @@ export function createPageView(o: Options): PageView {
       const [x, y] = position(sample);
       if (input.line) {
         const pressure = sample.pointerType === "touch" ? 0.5 : sample.pressure;
-        input.line.points.push([+x.toFixed(1), +y.toFixed(1), +pressure.toFixed(3)]);
+        const last = input.line.points.at(-1);
+        if (last && Math.hypot(x - last[0], y - last[1]) < MIN_POINT_DISTANCE) continue; // Saves space.
+        input.line.points.push([+x.toFixed(1), +y.toFixed(1), +pressure.toFixed(2)]);
         if (input.line.tool === "pen") drawPiece(ctx, input.line, input.line.points.length - 1);
       } else {
         const left = page.strokes.filter(s => !touches(s, x, y));
@@ -153,7 +165,9 @@ export function createPageView(o: Options): PageView {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.preventDefault();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    const tool = (e.buttons & PEN_ERASER) !== 0 ? "eraser" : settings.tool;
+    // The eraser end of a pen erases, and so does a pen's side button, so it never opens menus mid-writing.
+    const penEraser = e.pointerType === "pen" && (e.buttons & (PEN_ERASER | PEN_SIDE_BUTTON)) !== 0;
+    const tool = penEraser ? "eraser" : settings.tool;
     if (tool === "text") return addText(position(e));
     element.setPointerCapture(e.pointerId);
     active = {
@@ -194,7 +208,12 @@ export function createPageView(o: Options): PageView {
   }
   element.addEventListener("pointerup", finish);
   element.addEventListener("pointercancel", finish);
-  element.addEventListener("contextmenu", e => e.preventDefault());
+  element.addEventListener("contextmenu", e => {
+    e.preventDefault();
+    if ((e as PointerEvent).pointerType === "pen" || active) return;
+    const fromMouse = e.button === 2 && (e.clientX || e.clientY);
+    o.onPageMenu(fromMouse ? undefined : { x: element.getBoundingClientRect().left + 16, y: Math.max(80, element.getBoundingClientRect().top + 16) });
+  });
 
   /* ---------- Text boxes ---------- */
 
@@ -257,8 +276,22 @@ export function createPageView(o: Options): PageView {
       o.onEdit();
     });
 
-    remove.addEventListener("click", () => {
+    const removeBox = () => {
+      if (editing?.id === id) editing = null;
       if (find(id)) o.commitTexts(page.texts, page.texts.filter(t => t.id !== id));
+    };
+    remove.addEventListener("click", removeBox);
+    box.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const change = (patch: Partial<Pick<TextBox, "color" | "size">>) => {
+        const focused = document.activeElement === area;
+        finishEditing(id); // Typing so far becomes its own undo step.
+        if (!find(id)) return;
+        o.commitTexts(copyOne(page.texts, id), page.texts.map(t => (t.id === id ? { ...t, ...patch } : t)));
+        if (focused) editing = { id, before: copyOne(page.texts, id) };
+      };
+      o.onTextMenu({ remove: removeBox, change }, e.button === 2 && (e.clientX || e.clientY) ? undefined : { x: box.getBoundingClientRect().left, y: box.getBoundingClientRect().bottom });
     });
 
     handle.addEventListener("pointerdown", e => {
