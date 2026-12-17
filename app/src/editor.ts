@@ -1,21 +1,27 @@
-// Shows one note and handles edits to it.
-import { createDrawing, isDrawing, type PenReport, type PenSettings } from "./drawing.ts";
+// Shows one note as a column of pages and handles edits to it.
 import { History } from "./history.ts";
-import { MAX_HEIGHT, newDrawing, newText, type Block, type DrawingBlock, type Note, type TextBlock } from "./note.ts";
+import { newPage, type Note, type Page, type Paper } from "./note.ts";
+import { createPageView, isDrawing, type PageView, type PenReport, type Settings } from "./page.ts";
 
 interface Options {
   title: HTMLInputElement;
-  blocks: HTMLElement;
-  settings: PenSettings;
+  pages: HTMLElement;
+  scrollRoot: HTMLElement;
+  settings: Settings;
   onChange(): void;
   onReport(report: PenReport): void;
 }
+type Side = "before" | "after";
+
+const blurActive = () => {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+};
+const isEmpty = (page: Page) => !page.strokes.length && !page.texts.length;
 
 export class Editor {
   note: Note;
   private history = new History();
-  private activeBlock: string | null = null;
-  private redrawers = new Map<string, () => void>();
+  private views = new Map<string, PageView>();
   private options: Options;
 
   constructor(note: Note, options: Options) {
@@ -32,101 +38,108 @@ export class Editor {
   get canRedo() { return this.history.canRedo; }
 
   show(note: Note): void {
+    blurActive();
+    for (const view of this.views.values()) view.destroy();
+    this.views.clear();
     this.note = note;
     this.history = new History();
-    this.activeBlock = null;
     this.render();
+    this.options.scrollRoot.scrollTop = 0;
   }
   undo(): void {
+    blurActive(); // Text being typed becomes its own undo step first.
     if (!isDrawing() && this.history.undo()) this.options.onChange();
   }
   redo(): void {
+    blurActive();
     if (!isDrawing() && this.history.redo()) this.options.onChange();
   }
 
-  /** Adds a drawing below the block that was used last, or at the end. */
-  addDrawing(): void {
-    const blocks = this.note.blocks;
-    const at = blocks.findIndex(b => b.id === this.activeBlock);
-    const index = at < 0 ? blocks.length : at + 1;
-    const added: Block[] = [newDrawing()];
-    if (blocks[index]?.type !== "text") added.push(newText());
-    this.setBlocks(blocks.toSpliced(index, 0, ...added));
+  setPaper(paper: Paper): void {
+    const note = this.note;
+    const values = { before: note.paper, after: paper };
+    this.change(side => {
+      note.paper = values[side];
+      for (const view of this.views.values()) view.refresh();
+    });
+  }
+  addPage(): void {
+    const page = newPage();
+    this.setPages([...this.note.pages, page]);
+    this.views.get(page.id)?.element.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  removePage(page: Page): void {
+    if (this.note.pages.length === 1) return;
+    if (!isEmpty(page) && !confirm("Remove this page and everything on it? You can undo this.")) return;
+    this.setPages(this.note.pages.filter(p => p !== page));
   }
 
-  private change(apply: (value: "before" | "after") => void): void {
+  private change(apply: (side: Side) => void): void {
     this.history.run({ undo: () => apply("before"), redo: () => apply("after") });
     this.options.onChange();
   }
-  private setBlocks(after: Block[]): void {
+  private setPages(after: Page[]): void {
     const note = this.note;
-    const values = { before: note.blocks, after };
-    this.change(v => { note.blocks = values[v]; this.render(); });
+    const values = { before: note.pages, after };
+    this.change(side => {
+      note.pages = values[side];
+      this.render();
+    });
   }
-  private setHeight(block: DrawingBlock, after: number): void {
-    const values = { before: block.height, after };
-    this.change(v => { block.height = values[v]; this.render(); });
+  private commit(page: Page, apply: (side: Side) => void): void {
+    this.change(side => {
+      apply(side);
+      this.views.get(page.id)?.refresh();
+    });
+  }
+
+  private view(page: Page): PageView {
+    let view = this.views.get(page.id);
+    if (!view) {
+      view = createPageView({
+        page,
+        paper: () => this.note.paper,
+        settings: this.options.settings,
+        scrollRoot: this.options.scrollRoot,
+        commitStrokes: (before, after) => this.commit(page, side => { page.strokes = side === "before" ? before : after; }),
+        commitTexts: (before, after) => this.commit(page, side => { page.texts = side === "before" ? before : after; }),
+        onEdit: this.options.onChange,
+        onReport: this.options.onReport,
+      });
+      this.views.set(page.id, view);
+    }
+    return view;
   }
 
   private render(): void {
-    this.redrawers.clear();
+    const { pages } = this.note;
+    const ids = new Set(pages.map(p => p.id));
+    for (const [id, view] of this.views) {
+      if (ids.has(id)) continue;
+      view.destroy();
+      this.views.delete(id);
+    }
     this.options.title.value = this.note.title;
-    this.options.blocks.replaceChildren(
-      ...this.note.blocks.map(b => b.type === "text" ? this.renderText(b) : this.renderDrawing(b)));
-  }
 
-  private renderText(block: TextBlock): HTMLElement {
-    const area = document.createElement("textarea");
-    const fit = () => {
-      area.style.height = "auto";
-      area.style.height = `${area.scrollHeight}px`;
-    };
-    area.rows = 1;
-    area.value = block.text;
-    area.placeholder = "Type here";
-    area.setAttribute("aria-label", "Note text");
-    area.addEventListener("focus", () => { this.activeBlock = block.id; });
-    area.addEventListener("input", () => {
-      block.text = area.value;
-      fit();
-      this.options.onChange();
+    const items = pages.map((page, i) => {
+      const label = document.createElement("span");
+      label.textContent = `Page ${i + 1} of ${pages.length}`;
+      const remove = document.createElement("button");
+      remove.textContent = "Remove page";
+      remove.disabled = pages.length === 1;
+      remove.addEventListener("click", () => this.removePage(page));
+      const bar = document.createElement("div");
+      bar.className = "page-bar";
+      bar.append(label, remove);
+      const item = document.createElement("section");
+      item.setAttribute("aria-label", label.textContent);
+      item.append(this.view(page).element, bar);
+      return item;
     });
-    let width = 0;
-    new ResizeObserver(() => {
-      if (area.clientWidth === width) return;
-      width = area.clientWidth;
-      fit();
-    }).observe(area);
-    return area;
-  }
-
-  private renderDrawing(block: DrawingBlock): HTMLElement {
-    const { canvas, redraw } = createDrawing({
-      block,
-      settings: this.options.settings,
-      onStart: () => { this.activeBlock = block.id; },
-      onStrokes: (before, after) => {
-        const values = { before, after };
-        this.change(v => { block.strokes = values[v]; this.redrawers.get(block.id)?.(); });
-      },
-      onReport: this.options.onReport,
-    });
-    this.redrawers.set(block.id, redraw);
-
-    const taller = document.createElement("button");
-    taller.textContent = "Make taller";
-    taller.disabled = block.height >= MAX_HEIGHT;
-    taller.addEventListener("click", () => this.setHeight(block, Math.min(MAX_HEIGHT, block.height + 200)));
-    const remove = document.createElement("button");
-    remove.textContent = "Remove drawing";
-    remove.addEventListener("click", () => this.setBlocks(this.note.blocks.filter(b => b !== block)));
-
-    const buttons = document.createElement("div");
-    buttons.className = "group";
-    buttons.append(taller, remove);
-    const box = document.createElement("div");
-    box.className = "drawing";
-    box.append(canvas, buttons);
-    return box;
+    const add = document.createElement("button");
+    add.id = "add-page";
+    add.textContent = "Add page";
+    add.addEventListener("click", () => this.addPage());
+    this.options.pages.replaceChildren(...items, add);
   }
 }

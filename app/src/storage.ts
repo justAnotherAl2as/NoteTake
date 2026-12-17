@@ -18,6 +18,9 @@ export const saveNote = (note: Note) => invoke<void>("save_note", { id: note.id,
 
 export async function loadNote(id: string): Promise<Note> {
   const note: unknown = JSON.parse(await invoke<string>("load_note", { id }));
-  if (!isNote(note) || note.id !== id) throw new Error("The note file is damaged.");
-  return note;
+  if (isNote(note) && note.id === id) return note;
+  if ((note as { format?: unknown } | null)?.format === 1) {
+    throw new Error("This note was made by a test version from before pages existed, so it can't be opened.");
+  }
+  throw new Error("The note file is damaged.");
 }

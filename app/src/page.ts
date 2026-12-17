@@ -1,0 +1,334 @@
+// One paper page: ink on a canvas, with text boxes placed on top.
+import { drawPaper, drawPiece, drawStroke, touches } from "./ink.ts";
+import {
+  PAGE_HEIGHT, PAGE_WIDTH, clamp, newStroke, newTextBox,
+  type InkTool, type Page, type Paper, type Stroke, type TextBox,
+} from "./note.ts";
+
+export type Tool = InkTool | "eraser" | "text";
+export interface Settings {
+  tool: Tool;
+  colors: Record<InkTool | "text", string>;
+  size: number;
+  textSize: number;
+}
+export interface PenReport {
+  input: string;
+  pressure: number | null;
+  /** Only set at the end of a stroke that was long enough to measure. */
+  speed?: { pointsPerSecond: number; delayMs: number };
+}
+export interface PageView {
+  element: HTMLElement;
+  /** Redraws the ink and updates the text boxes after the page data changed. */
+  refresh(): void;
+  destroy(): void;
+}
+interface Options {
+  page: Page;
+  paper(): Paper;
+  settings: Settings;
+  scrollRoot: HTMLElement;
+  /** A finished change that undo can reverse. */
+  commitStrokes(before: Stroke[], after: Stroke[]): void;
+  commitTexts(before: TextBox[], after: TextBox[]): void;
+  /** Typing in a text box: saved right away, added to undo when the box loses focus. */
+  onEdit(): void;
+  onReport(report: PenReport): void;
+}
+interface ActiveInput {
+  page: Page;
+  pointer: number;
+  before: Stroke[];
+  line: Stroke | null; // null while erasing
+  samples: number;
+  delays: number[];
+  start: number;
+}
+
+const PEN_ERASER = 32; // Bit in PointerEvent.buttons for the eraser end of a pen.
+
+let active: ActiveInput | null = null;
+let penSeen = false;
+
+export const isDrawing = () => active !== null;
+
+const copyOne = (texts: TextBox[], id: string) => texts.map(t => (t.id === id ? { ...t } : t));
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export function createPageView(o: Options): PageView {
+  const { page, settings } = o;
+  const element = document.createElement("div");
+  element.className = "page";
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-label", "Page");
+  const live = document.createElement("canvas"); // Highlighter strokes while they are being drawn.
+  live.className = "live";
+  const layer = document.createElement("div");
+  layer.className = "texts";
+  element.append(canvas, live, layer);
+
+  // An opaque canvas: with "desynchronized" (lower pen delay), some graphics cards show transparent areas as black.
+  const ctx = canvas.getContext("2d", { desynchronized: true, alpha: false })!;
+  const liveCtx = live.getContext("2d")!;
+  let visible = false;
+  let editing: { id: string; before: TextBox[] } | null = null;
+  let newBox: string | null = null;
+
+  const scale = () => canvas.width / PAGE_WIDTH;
+  const find = (id: string) => page.texts.find(t => t.id === id);
+
+  function redraw() {
+    if (!canvas.width) return;
+    ctx.setTransform(scale(), 0, 0, scale(), 0, 0);
+    drawPaper(ctx, o.paper());
+    for (const s of page.strokes) drawStroke(ctx, s);
+    if (active?.page === page && active.line?.tool === "pen") drawStroke(ctx, active.line);
+  }
+
+  function drawLive(line: Stroke) {
+    liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+    liveCtx.clearRect(0, 0, live.width, live.height);
+    liveCtx.setTransform(scale(), 0, 0, scale(), 0, 0);
+    drawStroke(liveCtx, line);
+  }
+
+  /** Canvases only use memory while the page is on or near the screen. */
+  function fit() {
+    const cssWidth = element.clientWidth;
+    element.style.setProperty("--scale", String(cssWidth / PAGE_WIDTH));
+    const width = visible ? Math.round(cssWidth * devicePixelRatio) : 0;
+    if (canvas.width !== width) {
+      canvas.width = live.width = width;
+      canvas.height = live.height = Math.round(width * PAGE_HEIGHT / PAGE_WIDTH);
+      redraw();
+    }
+    for (const area of layer.querySelectorAll("textarea")) fitText(area);
+  }
+  const resize = new ResizeObserver(fit);
+  resize.observe(element);
+  const nearScreen = new IntersectionObserver(entries => {
+    visible = entries[entries.length - 1].isIntersecting;
+    fit();
+  }, { root: o.scrollRoot, rootMargin: "100% 0px" });
+  nearScreen.observe(element);
+
+  function position(e: PointerEvent): [number, number] {
+    const box = element.getBoundingClientRect();
+    const k = PAGE_WIDTH / box.width;
+    return [(e.clientX - box.left) * k, (e.clientY - box.top) * k];
+  }
+
+  /* ---------- Ink ---------- */
+
+  function addSamples(input: ActiveInput, e: PointerEvent) {
+    const all = e.getCoalescedEvents(); // Every pen sample, not just one per frame.
+    for (const sample of all.length ? all : [e]) {
+      const [x, y] = position(sample);
+      if (input.line) {
+        const pressure = sample.pointerType === "touch" ? 0.5 : sample.pressure;
+        input.line.points.push([+x.toFixed(1), +y.toFixed(1), +pressure.toFixed(3)]);
+        if (input.line.tool === "pen") drawPiece(ctx, input.line, input.line.points.length - 1);
+      } else {
+        const left = page.strokes.filter(s => !touches(s, x, y));
+        if (left.length !== page.strokes.length) {
+          page.strokes = left;
+          redraw();
+        }
+      }
+      input.samples++;
+    }
+    if (input.line?.tool === "highlighter") drawLive(input.line);
+    input.delays.push(performance.now() - e.timeStamp);
+    o.onReport({ input: e.pointerType, pressure: e.pointerType === "pen" ? e.pressure : null });
+  }
+
+  element.addEventListener("pointerdown", e => {
+    if (active || (e.target as Element).closest(".textbox")) return;
+    if (e.pointerType === "pen" && !penSeen) {
+      penSeen = true;
+      document.body.classList.add("pen-used"); // From now on, fingers scroll instead of drawing.
+    }
+    if (e.pointerType === "touch" && penSeen) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const tool = (e.buttons & PEN_ERASER) !== 0 ? "eraser" : settings.tool;
+    if (tool === "text") return addText(position(e));
+    element.setPointerCapture(e.pointerId);
+    active = {
+      page,
+      pointer: e.pointerId,
+      before: page.strokes,
+      line: tool === "eraser" ? null : newStroke(tool, settings.colors[tool], settings.size),
+      samples: 0,
+      delays: [],
+      start: performance.now(),
+    };
+    addSamples(active, e);
+  });
+
+  element.addEventListener("pointermove", e => {
+    if (active?.page === page && active.pointer === e.pointerId) addSamples(active, e);
+  });
+
+  function finish(e: PointerEvent) {
+    if (active?.page !== page || active.pointer !== e.pointerId) return;
+    const input = active;
+    active = null;
+    const seconds = (performance.now() - input.start) / 1000;
+    if (input.samples > 5 && seconds > 0) {
+      input.delays.sort((a, b) => a - b);
+      o.onReport({
+        input: e.pointerType,
+        pressure: null,
+        speed: { pointsPerSecond: input.samples / seconds, delayMs: input.delays[input.delays.length >> 1] },
+      });
+    }
+    if (input.line?.tool === "highlighter") {
+      liveCtx.clearRect(0, 0, live.width, live.height);
+      drawStroke(ctx, input.line);
+    }
+    const after = input.line ? [...input.before, input.line] : page.strokes;
+    if (after !== input.before) o.commitStrokes(input.before, after);
+  }
+  element.addEventListener("pointerup", finish);
+  element.addEventListener("pointercancel", finish);
+  element.addEventListener("contextmenu", e => e.preventDefault());
+
+  /* ---------- Text boxes ---------- */
+
+  function fitText(area: HTMLTextAreaElement) {
+    area.style.height = "auto";
+    area.style.height = `${area.scrollHeight}px`;
+  }
+
+  function addText([x, y]: [number, number]) {
+    const box = newTextBox(x, y - settings.textSize * 0.75, settings.colors.text, settings.textSize);
+    newBox = box.id;
+    page.texts = [...page.texts, box];
+    syncTexts();
+    layer.querySelector<HTMLTextAreaElement>(`[data-id="${box.id}"] textarea`)?.focus();
+  }
+
+  /** Records one undo step for everything typed since the box got focus. Empty boxes are removed. */
+  function finishEditing(id: string) {
+    const started = editing;
+    editing = null;
+    if (started?.id !== id || !find(id)) return;
+    const after = find(id)!.text.trim() ? copyOne(page.texts, id) : page.texts.filter(t => t.id !== id);
+    if (same(after, started.before)) {
+      page.texts = after;
+      syncTexts();
+    } else {
+      o.commitTexts(started.before, after);
+    }
+  }
+
+  function createTextElement(id: string): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "textbox";
+    box.dataset.id = id;
+    const handle = document.createElement("div");
+    handle.className = "handle";
+    handle.title = "Drag to move";
+    const remove = document.createElement("button");
+    remove.className = "remove";
+    remove.textContent = "×";
+    remove.title = "Delete text box";
+    remove.setAttribute("aria-label", "Delete text box");
+    const area = document.createElement("textarea");
+    area.rows = 1;
+    area.spellcheck = true;
+    area.setAttribute("aria-label", "Text box");
+    box.append(handle, remove, area);
+
+    area.addEventListener("focus", () => {
+      const isNew = newBox === id;
+      newBox = null;
+      editing = { id, before: isNew ? page.texts.filter(t => t.id !== id) : copyOne(page.texts, id) };
+    });
+    area.addEventListener("blur", () => finishEditing(id));
+    area.addEventListener("input", () => {
+      const text = find(id);
+      if (!text) return;
+      text.text = area.value;
+      fitText(area);
+      o.onEdit();
+    });
+
+    remove.addEventListener("click", () => {
+      if (find(id)) o.commitTexts(page.texts, page.texts.filter(t => t.id !== id));
+    });
+
+    handle.addEventListener("pointerdown", e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); // Finish typing first.
+      const text = find(id);
+      if (!text) return;
+      handle.setPointerCapture(e.pointerId);
+      const before = copyOne(page.texts, id);
+      const [startX, startY] = position(e);
+      const [fromX, fromY] = [text.x, text.y];
+      const move = (m: PointerEvent) => {
+        const current = find(id);
+        if (!current) return;
+        const [x, y] = position(m);
+        current.x = clamp(fromX + x - startX, 0, PAGE_WIDTH - current.width);
+        current.y = clamp(fromY + y - startY, 0, PAGE_HEIGHT - current.size * 1.5);
+        place(box, current);
+      };
+      const end = () => {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", end);
+        handle.removeEventListener("pointercancel", end);
+        const after = copyOne(page.texts, id);
+        if (!same(after, before)) o.commitTexts(before, after);
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", end);
+      handle.addEventListener("pointercancel", end);
+    });
+    return box;
+  }
+
+  function place(el: HTMLElement, text: TextBox) {
+    el.style.left = `${(text.x / PAGE_WIDTH) * 100}%`;
+    el.style.top = `${(text.y / PAGE_HEIGHT) * 100}%`;
+    el.style.width = `${(text.width / PAGE_WIDTH) * 100}%`;
+  }
+
+  /** Matches the text box elements to the page data, keeping focused boxes in place. */
+  function syncTexts() {
+    const existing = new Map([...layer.children].map(el => [(el as HTMLElement).dataset.id!, el as HTMLElement]));
+    for (const text of page.texts) {
+      let el = existing.get(text.id);
+      existing.delete(text.id);
+      if (!el) {
+        el = createTextElement(text.id);
+        layer.append(el);
+      }
+      place(el, text);
+      const area = el.querySelector("textarea")!;
+      area.style.color = text.color;
+      area.style.fontSize = `calc(var(--scale) * ${text.size}px)`;
+      if (area.value !== text.text) area.value = text.text;
+      fitText(area);
+    }
+    for (const el of existing.values()) el.remove();
+  }
+
+  syncTexts();
+  return {
+    element,
+    refresh() {
+      redraw();
+      syncTexts();
+    },
+    destroy() {
+      resize.disconnect();
+      nearScreen.disconnect();
+    },
+  };
+}

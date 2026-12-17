@@ -1,16 +1,22 @@
 // Connects the toolbar, the note list, the editor and saving.
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { PenReport, PenSettings } from "./drawing.ts";
+import { createColorPicker } from "./color.ts";
 import { Editor } from "./editor.ts";
-import { newNote, type Note } from "./note.ts";
+import { PAPERS, newNote, type Note, type Paper } from "./note.ts";
+import type { PenReport, Settings, Tool } from "./page.ts";
 import { listNotes, loadNote, saveNote, trashNote, type NoteSummary } from "./storage.ts";
 
-const COLORS = { Black: "#1d2433", Blue: "#2257c4", Red: "#c62828", Green: "#2e7d32" };
+const PRESETS = { Black: "#1d2433", Blue: "#2257c4", Red: "#c62828", Green: "#2e7d32", Yellow: "#ffd400" };
 const SAVE_DELAY_MS = 500;
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const settings: PenSettings = { tool: "pen", color: COLORS.Black, size: 3 };
+const settings: Settings = {
+  tool: "pen",
+  colors: { pen: PRESETS.Black, highlighter: "#ffe066", text: PRESETS.Black },
+  size: 3,
+  textSize: 20,
+};
 let notes: NoteSummary[] = [];
 
 /* ---------- Saving ---------- */
@@ -27,7 +33,7 @@ function setStatus(text: string, isError = false) {
 function noteChanged() {
   unsaved = true;
   setStatus("Saving...");
-  updateButtons();
+  updateControls();
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => void flush(), SAVE_DELAY_MS);
 }
@@ -67,7 +73,7 @@ function renderList() {
 function show(note: Note) {
   editor.show(note);
   renderList();
-  updateButtons();
+  updateControls();
 }
 async function openNote(id: string) {
   if (id === editor.note.id || !(await flush())) return;
@@ -75,7 +81,7 @@ async function openNote(id: string) {
     show(await loadNote(id));
     setStatus("Saved on this device");
   } catch (error) {
-    setStatus(`Could not open the note: ${error}`, true);
+    setStatus(`${error}`.replace(/^Error: /, ""), true);
   }
 }
 async function createNote() {
@@ -101,18 +107,38 @@ async function deleteNote() {
 
 /* ---------- Toolbar ---------- */
 
-function updateButtons() {
+const colorTarget = () => (settings.tool === "highlighter" ? "highlighter" : settings.tool === "text" ? "text" : "pen");
+const currentColor = () => settings.colors[colorTarget()];
+
+function updateControls() {
   get<HTMLButtonElement>("undo").disabled = !editor.canUndo;
   get<HTMLButtonElement>("redo").disabled = !editor.canRedo;
+  get<HTMLSelectElement>("paper").value = editor.note.paper;
 }
-function setTool(tool: PenSettings["tool"]) {
+function setTool(tool: Tool) {
   settings.tool = tool;
-  get("pen").setAttribute("aria-pressed", String(tool === "pen"));
-  get("eraser").setAttribute("aria-pressed", String(tool === "eraser"));
+  document.body.dataset.tool = tool;
+  for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+  }
+  updateColors();
 }
 function setColor(color: string) {
-  settings.color = color;
-  for (const b of get("colors").children) b.setAttribute("aria-pressed", String((b as HTMLElement).dataset.color === color));
+  settings.colors[colorTarget()] = color;
+  updateColors();
+}
+function updateColors() {
+  const color = currentColor();
+  let matched = false;
+  for (const b of get("colors").querySelectorAll<HTMLElement>("[data-color]")) {
+    const on = b.dataset.color === color;
+    matched ||= on;
+    b.setAttribute("aria-pressed", String(on));
+  }
+  const custom = get("custom-color");
+  custom.style.setProperty("--current", color);
+  custom.setAttribute("aria-pressed", String(!matched));
+  custom.title = `More colors (now ${color})`;
 }
 function showReport({ input, pressure, speed }: PenReport) {
   get("m-type").textContent = input || "unknown";
@@ -126,34 +152,40 @@ function showReport({ input, pressure, speed }: PenReport) {
 
 const editor = new Editor(newNote(), {
   title: get<HTMLInputElement>("title"),
-  blocks: get("blocks"),
+  pages: get("pages"),
+  scrollRoot: get("workspace"),
   settings,
   onChange: noteChanged,
   onReport: showReport,
 });
 
-for (const [name, color] of Object.entries(COLORS)) {
+for (const [name, color] of Object.entries(PRESETS)) {
   const button = document.createElement("button");
-  button.className = "color";
+  button.className = "swatch";
   button.dataset.color = color;
   button.style.background = color;
   button.title = name;
   button.setAttribute("aria-label", name);
-  button.addEventListener("click", () => { setColor(color); setTool("pen"); });
-  get("colors").append(button);
+  button.addEventListener("click", () => setColor(color));
+  get("colors").insertBefore(button, get("custom-color"));
 }
-setColor(settings.color);
-updateButtons();
+createColorPicker(get<HTMLButtonElement>("custom-color"), currentColor, setColor);
+for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) {
+  b.addEventListener("click", () => setTool(b.dataset.tool as Tool));
+}
+setTool("pen");
+updateControls();
 
-get("pen").addEventListener("click", () => setTool("pen"));
-get("eraser").addEventListener("click", () => setTool("eraser"));
 get("size").addEventListener("input", () => { settings.size = get<HTMLInputElement>("size").valueAsNumber; });
+get("text-size").addEventListener("change", () => { settings.textSize = Number(get<HTMLSelectElement>("text-size").value); });
+get("paper").addEventListener("change", () => {
+  const paper = get<HTMLSelectElement>("paper").value as Paper;
+  if (PAPERS.includes(paper) && paper !== editor.note.paper) editor.setPaper(paper);
+});
 get("undo").addEventListener("click", () => editor.undo());
 get("redo").addEventListener("click", () => editor.redo());
-get("add-drawing").addEventListener("click", () => editor.addDrawing());
 get("new-note").addEventListener("click", () => void createNote());
 get("delete-note").addEventListener("click", () => void deleteNote());
-
 get("about").addEventListener("click", () => get<HTMLDialogElement>("about-box").showModal());
 void getVersion().then(version => { get("version").textContent = version; });
 
@@ -169,14 +201,23 @@ addEventListener("keydown", e => {
 /* ---------- Start and close ---------- */
 
 void getCurrentWindow().onCloseRequested(async event => {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (!(await flush()) && !confirm("The latest changes could not be saved. Close anyway?")) event.preventDefault();
 });
 
 try {
   const list = await listNotes();
   notes = list.notes;
-  if (notes.length && !unsaved) show(await loadNote(notes[0].id));
-  else renderList();
+  if (notes.length && !unsaved) {
+    try {
+      show(await loadNote(notes[0].id));
+    } catch (error) {
+      renderList();
+      setStatus(`${error}`.replace(/^Error: /, ""), true);
+    }
+  } else {
+    renderList();
+  }
   if (list.unreadable.length) setStatus(`Could not read: ${list.unreadable.join(", ")}`, true);
 } catch (error) {
   setStatus(`Could not open your notes: ${error}`, true);

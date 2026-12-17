@@ -128,7 +128,7 @@ The app saves a snapshot before every merge, so a bad merge can be undone. Stude
 * **Live merging, as in Google Docs.** Left out of the demo: much harder to build, especially for drawings.
 * **TypeScript for everything.** A workable second choice. Go was preferred because it builds to a single file that is easier for a school to install.
 * **Wails instead of Tauri.** Rejected by author: Tauri has better overall compatibility, including Android and iOS later. Wails would have avoided Rust by using Go.
-* **Writing and drawing anywhere on the page.** Not chosen for the demo: harder to build and to merge.
+* **Normal text with drawing boxes in it.** Rejected by author: the app should work like GoodNotes, with paper pages where you can draw and place text anywhere.
 * **Database on the NAS.** Not chosen: risk of corruption.
 
 ## Key Decisions & Staging for Next Steps
@@ -140,7 +140,7 @@ The app saves a snapshot before every merge, so a bad merge can be undone. Stude
 * Git-style syncing.
 * Linux backend for a VM or CT with NAS support, and a Windows app first.
 * The app uses Tauri, so it can reach more platforms later.
-* A note is normal text with drawing boxes in it.
+* A note is a stack of paper pages, like GoodNotes. Pen, highlighter and text boxes can go anywhere on a page.
 * Licence: AGPL-3.0 with an added term that keeps the credit to the original author.
 * Accounts close at graduation. Notes on the student's own device stay.
 

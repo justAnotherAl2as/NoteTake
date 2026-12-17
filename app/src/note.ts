@@ -1,56 +1,87 @@
 // The note format. These objects are saved to disk as JSON.
 
 export type Point = [x: number, y: number, pressure: number];
+export type InkTool = "pen" | "highlighter";
+export type Paper = "blank" | "lined" | "grid";
 
 export interface Stroke {
   id: string;
+  tool: InkTool;
   color: string;
   size: number;
   points: Point[];
 }
-export interface TextBlock {
+/** A text box placed anywhere on a page. Positions and sizes are in page units. */
+export interface TextBox {
   id: string;
-  type: "text";
+  x: number;
+  y: number;
+  width: number;
   text: string;
+  color: string;
+  size: number;
 }
-export interface DrawingBlock {
+export interface Page {
   id: string;
-  type: "drawing";
-  height: number;
   strokes: Stroke[];
+  texts: TextBox[];
 }
-export type Block = TextBlock | DrawingBlock;
-
 export interface Note {
-  format: 1;
+  format: 2;
   id: string;
   title: string;
-  blocks: Block[];
+  paper: Paper;
+  pages: Page[];
 }
 
-export const MAX_HEIGHT = 5000;
+/** Pages use fixed units with A4 proportions, so they scale to any window. */
+export const PAGE_WIDTH = 1000;
+export const PAGE_HEIGHT = 1414;
+export const PAPERS: readonly Paper[] = ["blank", "lined", "grid"];
+const MIN_TEXT_WIDTH = 160;
 
 const newId = () => crypto.randomUUID();
-export const newText = (text = ""): TextBlock => ({ id: newId(), type: "text", text });
-export const newDrawing = (): DrawingBlock => ({ id: newId(), type: "drawing", height: 450, strokes: [] });
-export const newStroke = (color: string, size: number): Stroke => ({ id: newId(), color, size, points: [] });
-export const newNote = (): Note => ({ format: 1, id: newId(), title: "", blocks: [newText(), newDrawing(), newText()] });
+export const newPage = (): Page => ({ id: newId(), strokes: [], texts: [] });
+export const newNote = (): Note => ({ format: 2, id: newId(), title: "", paper: "lined", pages: [newPage()] });
+export const newStroke = (tool: InkTool, color: string, size: number): Stroke =>
+  ({ id: newId(), tool, color, size, points: [] });
+
+export function newTextBox(x: number, y: number, color: string, size: number): TextBox {
+  const left = clamp(x, 0, PAGE_WIDTH - MIN_TEXT_WIDTH - 20);
+  return {
+    id: newId(),
+    x: left,
+    y: clamp(y, 0, PAGE_HEIGHT - size * 1.5),
+    width: Math.min(500, PAGE_WIDTH - 20 - left),
+    text: "",
+    color,
+    size,
+  };
+}
+
+export const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const isNumber = (v: unknown): v is number => Number.isFinite(v);
+const inRange = (v: unknown, min: number, max: number) => isNumber(v) && v >= min && v <= max;
+/** Only plain #rrggbb colors, because colors are put into styles. */
+export const isColor = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 
 function isStroke(v: unknown): v is Stroke {
-  return isObject(v) && typeof v.id === "string" && typeof v.color === "string" && isNumber(v.size) &&
-    Array.isArray(v.points) && v.points.length > 0 &&
+  return isObject(v) && typeof v.id === "string" && (v.tool === "pen" || v.tool === "highlighter") &&
+    isColor(v.color) && inRange(v.size, 0.1, 100) && Array.isArray(v.points) && v.points.length > 0 &&
     v.points.every(p => Array.isArray(p) && p.length === 3 && p.every(isNumber));
 }
-function isBlock(v: unknown): v is Block {
-  if (!isObject(v) || typeof v.id !== "string") return false;
-  if (v.type === "text") return typeof v.text === "string";
-  return v.type === "drawing" && isNumber(v.height) && v.height > 0 && v.height <= MAX_HEIGHT &&
-    Array.isArray(v.strokes) && v.strokes.every(isStroke);
+function isTextBox(v: unknown): v is TextBox {
+  return isObject(v) && typeof v.id === "string" && typeof v.text === "string" && isColor(v.color) &&
+    inRange(v.x, 0, PAGE_WIDTH) && inRange(v.y, 0, PAGE_HEIGHT) && inRange(v.width, 1, PAGE_WIDTH) &&
+    inRange(v.size, 1, 200);
+}
+function isPage(v: unknown): v is Page {
+  return isObject(v) && typeof v.id === "string" && Array.isArray(v.strokes) && v.strokes.every(isStroke) &&
+    Array.isArray(v.texts) && v.texts.every(isTextBox);
 }
 export function isNote(v: unknown): v is Note {
-  return isObject(v) && v.format === 1 && typeof v.id === "string" && typeof v.title === "string" &&
-    Array.isArray(v.blocks) && v.blocks.every(isBlock);
+  return isObject(v) && v.format === 2 && typeof v.id === "string" && typeof v.title === "string" &&
+    PAPERS.includes(v.paper as Paper) && Array.isArray(v.pages) && v.pages.length > 0 && v.pages.every(isPage);
 }

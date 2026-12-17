@@ -15,25 +15,41 @@
     </aside>
     <div id="workspace">
       <header>
-        <div class="group">
-          <button id="pen" aria-pressed="true">Pen</button>
-          <button id="eraser" aria-pressed="false">Eraser</button>
+        <div class="group" role="group" aria-label="Tools">
+          <button data-tool="pen">Pen</button>
+          <button data-tool="highlighter">Highlighter</button>
+          <button data-tool="eraser">Eraser</button>
+          <button data-tool="text">Text</button>
         </div>
-        <div class="group" id="colors"></div>
+        <div class="group" id="colors" role="group" aria-label="Colors">
+          <button id="custom-color" class="swatch custom" aria-label="More colors"></button>
+        </div>
         <label class="group">Size <input id="size" type="range" min="1" max="14" value="3" /></label>
+        <label class="group">Text
+          <select id="text-size" aria-label="Text size">
+            <option value="14">Small</option>
+            <option value="20" selected>Normal</option>
+            <option value="28">Large</option>
+            <option value="40">Heading</option>
+          </select>
+        </label>
+        <label class="group">Paper
+          <select id="paper">
+            <option value="blank">Blank</option>
+            <option value="lined">Lined</option>
+            <option value="grid">Grid</option>
+          </select>
+        </label>
         <div class="group">
           <button id="undo">Undo</button>
           <button id="redo">Redo</button>
         </div>
-        <div class="group">
-          <button id="add-drawing">Add drawing</button>
-          <button id="delete-note">Delete note</button>
-        </div>
+        <button id="delete-note">Delete note</button>
         <span id="status" role="status"></span>
       </header>
       <main>
         <input id="title" aria-label="Note title" placeholder="Untitled note" />
-        <div id="blocks"></div>
+        <div id="pages"></div>
       </main>
       <footer>
         <span>Input: <b id="m-type">none yet</b></span>
