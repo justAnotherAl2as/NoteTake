@@ -347,6 +347,7 @@ export function createPageView(o: Options): PageView {
       if (!text) return;
       handle.setPointerCapture(e.pointerId);
       const before = copyOne(page.texts, id);
+      page.texts = copyOne(page.texts, id); // Moved in place below, so undo steps keep the old copy.
       const [startX, startY] = position(e);
       const [fromX, fromY] = [text.x, text.y];
       const move = (m: PointerEvent) => {

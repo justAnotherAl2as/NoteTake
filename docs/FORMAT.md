@@ -43,7 +43,7 @@ The data folder is `%APPDATA%\io.github.notetake.app` on Windows. The `NOTETAKE_
 | `format` | number | Always `3` for this format. |
 | `id` | string | The note's ID. Must match its folder name. |
 | `title` | string | The note's name. Can be empty. |
-| `paper` | string | `"blank"`, `"lined"` or `"grid"`. |
+| `paper` | string | `"blank"`, `"lined"` or `"grid"`. Grid squares are 5 mm on A4 (1000 / 42 units); before 0.3.1 they were drawn at 8.4 mm. |
 | `pinned` | boolean | Whether the note is pinned to the top of the list. |
 | `pages` | array of strings | Page IDs in order. A note has at least one page. |
 
@@ -109,7 +109,7 @@ NoteTake 0.2.2 and 0.2.3 don't know `spans`. They show the whole box in `color` 
 
 ## Older formats
 
-These are converted to format 3 when NoteTake starts. The original file moves to `trash/<note id>.json`.
+These are converted to format 3 when NoteTake starts. The original file moves to `trash/<note id>.json`. If a format 3 note with the same ID already exists, the old file is never converted over it.
 
 ### Format 2 (NoteTake 0.2.0)
 

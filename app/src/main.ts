@@ -13,6 +13,7 @@ import { NewerFormatError, copyNote, upgradeOld } from "./noteFile.ts";
 import type { PenReport, Settings, Tool } from "./page.ts";
 import {
   listNotes, loadLegacy, loadMeta, loadNote, retireLegacy, saveMeta, saveNote, trashNote, type NoteSummary,
+  noteExists,
 } from "./storage.ts";
 
 const PRESETS = { Black: "#1d2433", Blue: "#2257c4", Red: "#c62828", Green: "#2e7d32", Yellow: "#ffd400" };
@@ -232,14 +233,23 @@ async function convertOldNotes(): Promise<string[]> {
   const failed: string[] = [];
   for (const n of notes.filter(n => n.legacy)) {
     try {
-      const note = upgradeOld(JSON.parse(await loadLegacy(n.id)));
-      if (!note) throw new Error("unknown format");
-      await saveNote(note, note.pages);
-      await retireLegacy(n.id);
-      n.legacy = false;
+      // Already converted, but the old file could not be moved away then. The converted note may have newer
+      // edits, so never convert over it.
+      const converted = notes.some(other => other.id === n.id && !other.legacy);
+      if (converted) {
+        notes = notes.filter(other => other !== n);
+      } else {
+        if (await noteExists(n.id)) throw new Error("the converted note can't be read");
+        const note = upgradeOld(JSON.parse(await loadLegacy(n.id)));
+        if (!note) throw new Error("unknown format");
+        await saveNote(note, note.pages);
+        n.legacy = false;
+      }
     } catch {
       failed.push(nameOf(n));
+      continue;
     }
+    await retireLegacy(n.id).catch(() => {}); // Tried again the next time NoteTake starts.
   }
   return failed;
 }

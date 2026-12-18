@@ -50,3 +50,6 @@ export async function loadMeta(id: string): Promise<StoredMeta> {
 export function saveMeta(meta: StoredMeta): Promise<void> {
   return invoke<void>("save_note", { id: meta.id, meta: JSON.stringify(meta), pages: [] });
 }
+
+/** Whether a converted or normal note with this id is on disk, readable or not. */
+export const noteExists = (id: string) => invoke<boolean>("note_exists", { id });

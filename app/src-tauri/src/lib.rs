@@ -22,6 +22,11 @@ fn load_meta(notes: State<Notes>, id: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn note_exists(notes: State<Notes>, id: &str) -> Result<bool, String> {
+    notes.exists(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn load_legacy(notes: State<Notes>, id: &str) -> Result<String, String> {
     notes.load_legacy(id).map_err(|e| e.to_string())
 }
@@ -60,7 +65,18 @@ fn screen_color_at_cursor() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // Two copies on the same notes could delete each other's pages, so a second start only shows the first
+    // window. Tests use their own folder and may run next to the real app. This must be the first plugin.
+    if std::env::var_os("NOTETAKE_DATA_DIR").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Pending::default())
         .setup(|app| {
@@ -76,6 +92,7 @@ pub fn run() {
             list_notes,
             load_note,
             load_meta,
+            note_exists,
             load_legacy,
             save_note,
             trash_note,

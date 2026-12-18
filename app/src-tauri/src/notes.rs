@@ -115,6 +115,11 @@ impl Notes {
         fs::read_to_string(self.folder(id)?.join(META))
     }
 
+    /// Whether a note folder with a note file exists, even if it can't be read.
+    pub fn exists(&self, id: &str) -> Result<bool> {
+        self.folder(id)?.join(META).try_exists()
+    }
+
     pub fn load_legacy(&self, id: &str) -> Result<String> {
         fs::read_to_string(self.notes.join(page_file(id)?))
     }

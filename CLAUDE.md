@@ -26,7 +26,7 @@ cd src-tauri && cargo test   # Rust tests
 cd .. && npm run tauri build # installer in src-tauri/target/release/bundle/nsis
 ```
 
-Build releases with `RUSTFLAGS="--remap-path-prefix=<home folder>=home"` so the program does not contain local paths. Tests of the built app must set `NOTETAKE_DATA_DIR` to a test folder, never use the real notes. `NOTETAKE_TEST=1` stores right-click menus on `window.lastMenu` instead of showing them.
+Build releases with `RUSTFLAGS="--remap-path-prefix=<home folder>=home"` so the program does not contain local paths. Tests of the built app must set `NOTETAKE_DATA_DIR` to a test folder, never use the real notes. Only one copy of NoteTake can run at a time, except when `NOTETAKE_DATA_DIR` is set. `NOTETAKE_TEST=1` stores right-click menus on `window.lastMenu` instead of showing them.
 
 ## Releases
 

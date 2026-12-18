@@ -1,6 +1,6 @@
 [package]
 name = "notetake"
-version = "0.3.0"
+version = "0.3.1"
 publish = false
 license = "AGPL-3.0-only"
 description = "Note-taking app for students"
@@ -20,6 +20,7 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-updater = "2"
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

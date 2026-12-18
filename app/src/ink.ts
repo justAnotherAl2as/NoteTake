@@ -1,7 +1,25 @@
 // Drawing paper and strokes onto a canvas, plus eraser hit tests. Nothing here touches the page layout.
 import { PAGE_HEIGHT, PAGE_WIDTH, type Paper, type Point, type Stroke } from "./note.ts";
 
-export const LINE_SPACING = 40;
+/** Lined paper: 8.4 mm between lines. */
+const LINE_SPACING = 40;
+/** Grid paper: 5 mm squares, like standard math paper. A page is 210 mm wide, so 42 squares fit exactly. */
+export const GRID_SPACING = PAGE_WIDTH / 42;
+
+/** Where the paper's lines go, in page units. */
+export function paperLines(paper: Paper): { x: number[]; y: number[] } {
+  const x: number[] = [], y: number[] = [];
+  if (paper === "lined") {
+    for (let at = 3 * LINE_SPACING; at < PAGE_HEIGHT; at += LINE_SPACING) y.push(at);
+  } else if (paper === "grid") {
+    for (let i = 1; i < 42; i++) x.push(i * GRID_SPACING);
+    // The height is not a whole number of squares, so the rest is shared between top and bottom.
+    const rows = Math.floor(PAGE_HEIGHT / GRID_SPACING);
+    const top = (PAGE_HEIGHT - rows * GRID_SPACING) / 2;
+    for (let i = 0; i <= rows; i++) y.push(top + i * GRID_SPACING);
+  }
+  return { x, y };
+}
 
 /** A mouse reports a pressure of 0.5, which gives the plain pen size. Highlighters ignore pressure. */
 export const strokeWidth = (s: Stroke, pressure: number) =>
@@ -13,21 +31,14 @@ const middle = (a: Point, b: Point): [number, number] => [(a[0] + b[0]) / 2, (a[
 export function drawPaper(ctx: CanvasRenderingContext2D, paper: Paper): void {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
-  if (paper === "blank") return;
-  ctx.strokeStyle = paper === "lined" ? "#c8d4e8" : "#e2e7ef";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  for (let y = paper === "lined" ? 3 * LINE_SPACING : LINE_SPACING; y < PAGE_HEIGHT; y += LINE_SPACING) {
-    ctx.moveTo(0, y);
-    ctx.lineTo(PAGE_WIDTH, y);
-  }
-  if (paper === "grid") {
-    for (let x = LINE_SPACING; x < PAGE_WIDTH; x += LINE_SPACING) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, PAGE_HEIGHT);
-    }
-  }
-  ctx.stroke();
+  // Lines sit on whole screen pixels. Otherwise some look thicker or blurrier than others.
+  const scale = ctx.getTransform().a;
+  const width = Math.max(1, Math.round(scale)) / scale;
+  const snap = (at: number) => Math.round(at * scale) / scale;
+  ctx.fillStyle = paper === "lined" ? "#c8d4e8" : "#cfdaea";
+  const { x, y } = paperLines(paper);
+  for (const at of y) ctx.fillRect(0, snap(at), PAGE_WIDTH, width);
+  for (const at of x) ctx.fillRect(snap(at), 0, width, PAGE_HEIGHT);
 }
 
 /** Draws the piece of a pen stroke that point i completes. Used both live and when redrawing, so they match. */
