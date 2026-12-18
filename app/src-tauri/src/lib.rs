@@ -1,5 +1,6 @@
 mod eyedropper;
 mod notes;
+mod update;
 
 use notes::{NoteFiles, NoteList, Notes, PageFile};
 use std::path::PathBuf;
@@ -60,6 +61,8 @@ fn screen_color_at_cursor() -> Option<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Pending::default())
         .setup(|app| {
             // NOTETAKE_DATA_DIR lets tests use their own folder instead of the real notes.
             let folder = match std::env::var_os("NOTETAKE_DATA_DIR") {
@@ -79,7 +82,10 @@ pub fn run() {
             retire_legacy,
             test_mode,
             pick_screen_color,
-            screen_color_at_cursor
+            screen_color_at_cursor,
+            update::check_update,
+            update::download_update,
+            update::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running NoteTake");

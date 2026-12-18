@@ -30,7 +30,20 @@ Build releases with `RUSTFLAGS="--remap-path-prefix=<home folder>=home"` so the 
 
 ## Releases
 
-Each version gets a commit, a tag `vX.Y.Z` and a GitHub pre-release with the installer, on the private repo `justAnotherAl2as/NoteTake`. Commits use the owner's GitHub noreply email. Keep the version in `app/package.json`, `app/src-tauri/Cargo.toml` and `app/src-tauri/tauri.conf.json` in step.
+The repo `justAnotherAl2as/NoteTake` is public, so never commit secrets, local paths or personal data. Commits use the owner's GitHub noreply email. Keep the version in `app/package.json`, `app/src-tauri/Cargo.toml` and `app/src-tauri/tauri.conf.json` in step.
+
+Installed copies update themselves from `https://github.com/justAnotherAl2as/NoteTake/releases/latest/download/latest.json`. That link only follows full releases, so a broken `latest.json` or a pre-release breaks updates for everyone. Each version:
+
+1. Build signed: set `TAURI_SIGNING_PRIVATE_KEY` to the contents of the owner's key file `~/.tauri/notetake-updater.key` (never in the repo) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to an empty string. The build then also writes `NoteTake_<version>_x64-setup.exe.sig`.
+2. `node scripts/latest-json.mjs <version> <setup.exe> latest.json`
+3. Commit, tag `vX.Y.Z`, push, and create a full GitHub release (`--latest`, not a pre-release) with the installer, its `.sig` and `latest.json`.
+4. Check that `latest.json` downloads from the link above without logging in.
+
+If the key is lost, installed copies can't update any more. Never replace the public key in `tauri.conf.json` without the owner's approval.
+
+To test updates, build with `npm run tauri build -- --no-bundle --config '{"plugins":{"updater":{"dangerousInsecureTransportProtocol":true}}}'`, serve a `latest.json` from 127.0.0.1, and set `NOTETAKE_UPDATE_URL` to it. Never release that build.
+
+After changing Rust dependencies, regenerate the licence list: `cargo about generate about.hbs -o ../../THIRD-PARTY-NOTICES.txt` in `app/src-tauri` (needs `cargo install cargo-about --features cli`).
 
 ## Writing
 

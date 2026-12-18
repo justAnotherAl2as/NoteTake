@@ -1,4 +1,6 @@
 // Connects the toolbar, the note list, the editor and saving.
+import { invoke } from "@tauri-apps/api/core";
+import { setupUpdates } from "./updates.ts";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createColorPicker } from "./color.ts";
@@ -359,6 +361,21 @@ get("redo").addEventListener("click", () => editor.redo());
 get("new-note").addEventListener("click", () => void createNote());
 get("delete-note").addEventListener("click", () => void deleteNote(editor.note.id));
 get("about").addEventListener("click", () => get<HTMLDialogElement>("about-box").showModal());
+
+const checkForUpdates = setupUpdates({
+  automatic: !(await invoke<boolean>("test_mode").catch(() => false)),
+  async saveAll() {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return flush();
+  },
+});
+get("check-updates").addEventListener("click", async () => {
+  const button = get<HTMLButtonElement>("check-updates");
+  button.disabled = true;
+  get("update-status").textContent = "Checking…";
+  get("update-status").textContent = await checkForUpdates();
+  button.disabled = false;
+});
 void getVersion().then(version => { get("version").textContent = version; });
 
 addEventListener("keydown", e => {

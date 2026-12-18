@@ -4,6 +4,12 @@ A note-taking app for students, with typing and drawing. It works fully offline.
 
 **Status:** early demo. The Windows app has GoodNotes-style paper pages with a pen, highlighter, eraser, text boxes and a color picker, and saves notes on the device. The server and syncing do not exist yet.
 
+## Installing
+
+Download `NoteTake_<version>_x64-setup.exe` from the [latest release](https://github.com/justAnotherAl2as/NoteTake/releases/latest). The installer is not code-signed yet, so Windows SmartScreen may warn about it.
+
+From version 0.3.0, NoteTake updates itself. It checks GitHub shortly after starting and every 6 hours, downloads a new version in the background, and asks before installing it. **About → Check for updates** checks right away. Updates are signed, and NoteTake refuses any update that isn't signed with the project's key.
+
 ## What is in here
 
 | Folder or file | What it is |
@@ -15,6 +21,8 @@ A note-taking app for students, with typing and drawing. It works fully offline.
 | `docs/FORMAT.md` | How notes are stored, and the rules that keep old notes working |
 | `app/tests/fixtures/` | Sample notes from every released format, opened by the tests |
 | `CLAUDE.md` | Instructions for AI assistants working on the project |
+| `scripts/latest-json.mjs` | Writes the `latest.json` file that installed copies check for updates |
+| `THIRD-PARTY-NOTICES.txt` | Licences of the open-source software built into the app |
 
 ## Building the app on Windows
 
@@ -43,7 +51,11 @@ Notes are in `%APPDATA%\io.github.notetake.app\notes`, one folder per note:
 
 The exact format, and the rules for changing it, are in [docs/FORMAT.md](docs/FORMAT.md). Deleted notes move to the `trash` folder. Notes from older versions are converted on start, and the old file is kept in `trash`.
 
-Set `NOTETAKE_DATA_DIR` to use a different folder, for example when testing. `NOTETAKE_TEST` makes right-click menus testable without clicking native menus.
+Set `NOTETAKE_DATA_DIR` to use a different folder, for example when testing. `NOTETAKE_TEST` makes right-click menus testable without clicking native menus, and turns off automatic update checks. `NOTETAKE_UPDATE_URL` replaces the address updates are checked at.
+
+## Contributing
+
+Issues and pull requests are welcome. By sending a contribution, you agree that it is licensed under the same terms as NoteTake (AGPL-3.0 with the credit term in [NOTICE](NOTICE)). Changes to how notes are stored must follow [docs/FORMAT.md](docs/FORMAT.md).
 
 ## Licence
 
