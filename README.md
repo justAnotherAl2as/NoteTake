@@ -1,5 +1,8 @@
 # NoteTake
 
+> [!IMPORTANT]
+> This is a side project for my education, not a product. I can't promise support or updates forever, and I'm not planning to make money from it.
+
 A note-taking app for students, with typing and drawing. It works fully offline. Later, a school will be able to run its own server where students can back up and sync their notes.
 
 **Status:** early demo. The Windows app has GoodNotes-style paper pages with a pen, highlighter, eraser, text boxes and a color picker, and saves notes on the device. The server and syncing do not exist yet.
