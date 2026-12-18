@@ -9,7 +9,7 @@ if (!version || !installer || !out) {
   console.error("Usage: node scripts/latest-json.mjs <version> <setup.exe> <out.json> [base url] [notes]");
   process.exit(1);
 }
-const url = `${base ?? `https://github.com/justAnotherAl2as/NoteTake/releases/download/v${version}`}/${path.basename(installer)}`;
+const url = `${base || `https://github.com/justAnotherAl2as/NoteTake/releases/download/v${version}`}/${path.basename(installer)}`;
 const latest = {
   version,
   notes: notes ?? `NoteTake ${version}`,
