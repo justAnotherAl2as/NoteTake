@@ -1,4 +1,5 @@
 // In-app confirmation and text dialogs, used instead of the browser's confirm() and prompt().
+import { t } from "./i18n.ts";
 
 interface Options {
   title: string;
@@ -44,7 +45,7 @@ function open(o: Options): Promise<string | null> {
   if (o.danger) confirm.className = "danger";
   const cancel = document.createElement("button");
   cancel.type = "button";
-  cancel.textContent = o.cancel ?? "Cancel";
+  cancel.textContent = o.cancel ?? t.cancel;
   cancel.addEventListener("click", () => dialog.close());
   buttons.append(confirm, cancel);
   form.append(buttons);

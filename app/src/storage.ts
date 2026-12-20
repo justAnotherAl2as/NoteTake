@@ -1,7 +1,7 @@
 // Note files on this device. The Rust side (src-tauri/src/notes.rs) does the reading and writing.
 import { invoke } from "@tauri-apps/api/core";
 import type { Note, Page } from "./note.ts";
-import { FORMAT, NewerFormatError, fromStored, isNewer, toMeta, toStoredPage, type StoredMeta } from "./noteFile.ts";
+import { DamagedNoteError, FORMAT, NewerFormatError, fromStored, isNewer, toMeta, toStoredPage, type StoredMeta } from "./noteFile.ts";
 
 export interface NoteSummary {
   id: string;
@@ -34,7 +34,7 @@ export function saveNote(note: Note, pages: Page[]): Promise<void> {
 export async function loadNote(id: string): Promise<Note> {
   const files = await invoke<{ meta: string; pages: string[] }>("load_note", { id });
   const note = fromStored(JSON.parse(files.meta), files.pages.map(p => JSON.parse(p)));
-  if (note.id !== id) throw new Error("The note file is damaged.");
+  if (note.id !== id) throw new DamagedNoteError();
   return note;
 }
 
@@ -42,7 +42,7 @@ export async function loadNote(id: string): Promise<Note> {
 export async function loadMeta(id: string): Promise<StoredMeta> {
   const meta = JSON.parse(await invoke<string>("load_meta", { id }));
   if (isNewer(meta)) throw new NewerFormatError();
-  if (meta?.format !== FORMAT || meta.id !== id) throw new Error("The note file is damaged.");
+  if (meta?.format !== FORMAT || meta.id !== id) throw new DamagedNoteError();
   return meta;
 }
 

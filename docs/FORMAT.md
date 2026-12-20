@@ -23,6 +23,7 @@ The data folder is `%APPDATA%\io.github.notetake.app` on Windows. The `NOTETAKE_
 
 ```text
 <data folder>/
+  settings.json            app settings: language and theme (since 0.4.0)
   notes/
     <note id>/
       note.json            the note: title, paper, pin, page order
@@ -130,6 +131,21 @@ One file per note: `notes/<note id>.json`, with `format`, `id`, `title` and `blo
 - **Text blocks** become text boxes 880 units wide, at size 20, in the color `#1d2433`. Empty text blocks are dropped.
 - **Drawing boxes** keep their strokes, moved down to where the box was. Strokes become pen strokes.
 - **Pages:** a new page starts whenever the content passes the bottom of a page. Each stroke and text box goes on the page where it starts.
+
+## App settings: `settings.json`
+
+Added in 0.4.0. Not part of a note, so it has no format number, but the same care applies: fields are only added, never renamed or given a new meaning, and unknown fields are kept when the file is saved.
+
+```json
+{ "language": "de", "theme": "dark" }
+```
+
+| Field | Values | Meaning |
+| :--- | :--- | :--- |
+| `language` | `"en"`, `"de"` | The app's language. If it is missing or unknown, the Windows language is used if NoteTake has it, else English. |
+| `theme` | `"system"`, `"light"`, `"dark"` | The interface colors. `system` follows the Windows setting. Pages stay white in every theme. |
+
+A missing or damaged file means the defaults are used. It is written the first time a setting changes. Once accounts exist, these settings will follow the account (see `docs/LATER.md`).
 
 ## Planned, not yet part of the format
 

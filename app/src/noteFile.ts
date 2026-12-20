@@ -62,6 +62,12 @@ export class NewerFormatError extends Error {
     super("This note was made by a newer version of NoteTake. Update NoteTake to open it.");
   }
 }
+/** The note's files are missing parts or don't fit together. The app shows this in the user's language. */
+export class DamagedNoteError extends Error {
+  constructor() {
+    super("The note file is damaged.");
+  }
+}
 export const isNewer = (meta: unknown) => {
   const format = (meta as { format?: unknown } | null)?.format;
   return typeof format === "number" && format > FORMAT;
@@ -84,7 +90,7 @@ export function fromStored(meta: unknown, pages: unknown[]): Note {
   if (isNewer(meta)) throw new NewerFormatError();
   const m = meta as Partial<StoredMeta> | null;
   if (m?.format !== 3 || !Array.isArray(m.pages) || m.pages.length !== pages.length) {
-    throw new Error("The note file is damaged.");
+    throw new DamagedNoteError();
   }
   const decoded = pages.map(raw => {
     const page = raw as Partial<StoredPage> | null;
@@ -96,7 +102,7 @@ export function fromStored(meta: unknown, pages: unknown[]): Note {
     };
   });
   const note = { ...m, pages: decoded };
-  if (!isNote(note) || note.pages.some((p, i) => p.id !== m.pages![i])) throw new Error("The note file is damaged.");
+  if (!isNote(note) || note.pages.some((p, i) => p.id !== m.pages![i])) throw new DamagedNoteError();
   return note;
 }
 

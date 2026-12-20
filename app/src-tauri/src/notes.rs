@@ -2,6 +2,7 @@
 //! Saving rewrites only the pages that changed. Deleted notes move to a trash folder.
 //! Notes saved by version 0.2.0 were single files (`<id>.json`). They are listed as "legacy", so the app
 //! can convert them and then retire the old file to the trash folder.
+//! App settings (language, theme) are one small file, `settings.json`, next to the notes folder.
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -12,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct Notes {
     notes: PathBuf,
     trash: PathBuf,
+    settings: PathBuf,
 }
 
 #[derive(Serialize)]
@@ -64,10 +66,11 @@ struct LegacyHeader {
 const FORMAT: u32 = 3;
 const META: &str = "note.json";
 const PAGES: &str = "pages";
+const SETTINGS: &str = "settings.json";
 
 impl Notes {
     pub fn open(folder: PathBuf) -> Result<Self> {
-        let store = Notes { notes: folder.join("notes"), trash: folder.join("trash") };
+        let store = Notes { notes: folder.join("notes"), trash: folder.join("trash"), settings: folder.join(SETTINGS) };
         fs::create_dir_all(&store.notes)?;
         fs::create_dir_all(&store.trash)?;
         Ok(store)
@@ -118,6 +121,24 @@ impl Notes {
     /// Whether a note folder with a note file exists, even if it can't be read.
     pub fn exists(&self, id: &str) -> Result<bool> {
         self.folder(id)?.join(META).try_exists()
+    }
+
+    /// The settings file, or None before settings were first saved.
+    pub fn load_settings(&self) -> Result<Option<String>> {
+        match fs::read_to_string(&self.settings) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Only accepts a JSON object. The app checks the values inside.
+    pub fn save_settings(&self, content: &str) -> Result<()> {
+        let parsed: serde_json::Value = serde_json::from_str(content)?;
+        if !parsed.is_object() {
+            return Err(invalid("settings must be an object"));
+        }
+        write_atomic(&self.settings, content)
     }
 
     pub fn load_legacy(&self, id: &str) -> Result<String> {
@@ -329,6 +350,17 @@ mod tests {
         found.sort();
         assert_eq!(found, [("Biology", false), ("Colored text (0.2.4)", false), ("Made in 0.1.x", true), ("Made in 0.2.0", true)]);
         assert_eq!(store.load("0a0a0a0a-1111-4222-8333-444444444444").unwrap().pages.len(), 2);
+    }
+
+    #[test]
+    fn saves_and_loads_settings() {
+        let store = store("settings");
+        assert_eq!(store.load_settings().unwrap(), None);
+        assert!(store.save_settings("[1]").is_err());
+        assert!(store.save_settings("not json").is_err());
+        store.save_settings(r#"{"language":"de"}"#).unwrap();
+        assert_eq!(store.load_settings().unwrap().as_deref(), Some(r#"{"language":"de"}"#));
+        assert!(store.list().unwrap().notes.is_empty() && store.list().unwrap().unreadable.is_empty());
     }
 
     #[test]

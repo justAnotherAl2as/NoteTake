@@ -27,6 +27,16 @@ fn note_exists(notes: State<Notes>, id: &str) -> Result<bool, String> {
 }
 
 #[tauri::command]
+fn load_settings(notes: State<Notes>) -> Result<Option<String>, String> {
+    notes.load_settings().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_settings(notes: State<Notes>, content: &str) -> Result<(), String> {
+    notes.save_settings(content).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn load_legacy(notes: State<Notes>, id: &str) -> Result<String, String> {
     notes.load_legacy(id).map_err(|e| e.to_string())
 }
@@ -97,6 +107,8 @@ pub fn run() {
             save_note,
             trash_note,
             retire_legacy,
+            load_settings,
+            save_settings,
             test_mode,
             pick_screen_color,
             screen_color_at_cursor,

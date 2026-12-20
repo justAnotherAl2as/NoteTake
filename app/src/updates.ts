@@ -3,6 +3,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "./dialog.ts";
+import { t } from "./i18n.ts";
 
 const FIRST_CHECK_MS = 10_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -25,28 +26,28 @@ export function setupUpdates(o: UpdateOptions): () => Promise<string> {
   let declined: string | null = null; // Not offered again automatically until NoteTake restarts.
 
   async function check(manual: boolean): Promise<string> {
-    if (busy) return "Already checking.";
+    if (busy) return t.alreadyChecking;
     busy = true;
     try {
       const info = await invoke<UpdateInfo | null>("check_update");
-      if (!info) return "You have the newest version.";
+      if (!info) return t.newest;
       if (!manual && declined === info.version) return "";
       await invoke("download_update");
       const now = await ask({
-        title: `NoteTake ${info.version} is ready`,
-        message: "NoteTake will save your notes, close, install the update and open again.",
-        confirm: "Update now",
-        cancel: "Later",
+        title: t.updateReady(info.version),
+        message: t.updateMessage,
+        confirm: t.updateNow,
+        cancel: t.later,
       });
       if (!now) {
         declined = info.version;
-        return `NoteTake ${info.version} will be offered again the next time you open NoteTake.`;
+        return t.offeredAgain(info.version);
       }
-      if (!(await o.saveAll())) return "The update was not installed, because your notes could not be saved.";
+      if (!(await o.saveAll())) return t.updateNotSaved;
       await invoke("install_update");
-      return "Installing the update.";
+      return t.installing;
     } catch (error) {
-      return `Could not check for updates: ${error instanceof Error ? error.message : String(error)}`;
+      return t.updateFailed(error instanceof Error ? error.message : String(error));
     } finally {
       busy = false;
     }

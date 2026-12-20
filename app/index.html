@@ -7,73 +7,90 @@
     <title>NoteTake</title>
     <script type="module" src="/src/main.ts"></script>
   </head>
+  <!-- Text comes from src/i18n.ts: data-t names the entry. The English here only shows while the app starts. -->
   <body>
     <aside>
-      <button id="new-note">New note</button>
-      <nav id="notes" aria-label="Notes"></nav>
-      <button id="about">About</button>
+      <button id="new-note" data-t="newNote">New note</button>
+      <nav id="notes" aria-label="Notes" data-t-label="notes"></nav>
+      <div class="bottom">
+        <button id="settings" data-t="settings">Settings</button>
+        <button id="about" data-t="about">About</button>
+      </div>
     </aside>
     <div id="workspace">
       <header>
-        <div class="group" role="group" aria-label="Tools">
-          <button data-tool="pen">Pen</button>
-          <button data-tool="highlighter">Highlighter</button>
-          <button data-tool="eraser">Eraser</button>
-          <button data-tool="text">Text</button>
+        <div class="group" role="group" aria-label="Tools" data-t-label="tools">
+          <button data-tool="pen" data-t="pen">Pen</button>
+          <button data-tool="highlighter" data-t="highlighter">Highlighter</button>
+          <button data-tool="eraser" data-t="eraser">Eraser</button>
+          <button data-tool="text" data-t="text">Text</button>
         </div>
-        <div class="group" id="colors" role="group" aria-label="Colors">
-          <button id="custom-color" class="swatch custom" aria-label="More colors"></button>
+        <div class="group" id="colors" role="group" aria-label="Colors" data-t-label="colors">
+          <button id="custom-color" class="swatch custom" aria-label="More colors" data-t-label="moreColors"></button>
         </div>
         <div class="group">
-          <label for="size-number">Size</label>
-          <input id="size" type="range" min="0.5" max="30" step="0.5" value="3" aria-label="Pen size slider" />
+          <label for="size-number" data-t="size">Size</label>
+          <input id="size" type="range" min="0.5" max="30" step="0.5" value="3" aria-label="Pen size slider" data-t-label="penSizeSlider" />
           <input id="size-number" class="number" type="number" min="0.5" max="30" step="0.5" value="3" />
         </div>
-        <label class="group">Text size
+        <label class="group"><span data-t="textSize">Text size</span>
           <input id="text-size" class="number" type="number" min="6" max="120" step="1" value="20" list="text-sizes" />
           <datalist id="text-sizes">
-            <option value="14">Small</option>
-            <option value="20">Normal</option>
-            <option value="28">Large</option>
-            <option value="40">Heading</option>
+            <option value="14" data-t="small">Small</option>
+            <option value="20" data-t="normal">Normal</option>
+            <option value="28" data-t="large">Large</option>
+            <option value="40" data-t="heading">Heading</option>
           </datalist>
         </label>
-        <label class="group">Paper
+        <label class="group"><span data-t="paper">Paper</span>
           <select id="paper">
-            <option value="blank">Blank</option>
-            <option value="lined">Lined</option>
-            <option value="grid">Grid</option>
+            <option value="blank" data-t="blank">Blank</option>
+            <option value="lined" data-t="lined">Lined</option>
+            <option value="grid" data-t="grid">Grid</option>
           </select>
         </label>
         <div class="group">
-          <button id="undo">Undo</button>
-          <button id="redo">Redo</button>
+          <button id="undo" data-t="undo">Undo</button>
+          <button id="redo" data-t="redo">Redo</button>
         </div>
-        <button id="delete-note">Delete note</button>
+        <button id="delete-note" data-t="deleteNote">Delete note</button>
         <span id="status" role="status"></span>
       </header>
       <main>
-        <input id="title" aria-label="Note title" placeholder="Untitled note" />
+        <input id="title" aria-label="Note title" placeholder="Untitled note" data-t-label="noteTitle" data-t-placeholder="untitled" />
         <div id="pages"></div>
       </main>
       <footer>
-        <span>Input: <b id="m-type">none yet</b></span>
-        <span>Pressure: <b id="m-pressure">-</b></span>
-        <span>Points per second: <b id="m-rate">-</b></span>
-        <span>App delay, screen not included: <b id="m-delay">-</b></span>
+        <span><span data-t="input">Input:</span> <b id="m-type" data-t="noneYet">none yet</b></span>
+        <span><span data-t="pressure">Pressure:</span> <b id="m-pressure">-</b></span>
+        <span><span data-t="pointsPerSecond">Points per second:</span> <b id="m-rate">-</b></span>
+        <span><span data-t="appDelay">App delay, screen not included:</span> <b id="m-delay">-</b></span>
       </footer>
     </div>
     <dialog id="about-box" aria-labelledby="about-title">
       <h2 id="about-title">NoteTake <span id="version"></span></h2>
       <p>Copyright © 2026 Al2as (Al'two'as)</p>
-      <p>
-        This is free software under the GNU Affero General Public License, version 3. You may share and change it under
-        that licence, as long as you keep the credit to the original author. It comes with no warranty.
-      </p>
-      <p>The full terms are in LICENSE.txt and NOTICE.txt in the app's folder, and the licences of the software it uses in THIRD-PARTY-NOTICES.txt. Source code:</p>
+      <p data-t="licence"></p>
+      <p data-t="licenceFiles"></p>
       <p class="link">https://github.com/justAnotherAl2as/NoteTake</p>
       <p id="update-status" role="status"></p>
-      <form method="dialog"><button type="button" id="check-updates">Check for updates</button> <button>Close</button></form>
+      <form method="dialog"><button type="button" id="check-updates" data-t="checkUpdates">Check for updates</button> <button data-t="close">Close</button></form>
+    </dialog>
+    <dialog id="settings-box" aria-labelledby="settings-title">
+      <h2 id="settings-title" data-t="settings">Settings</h2>
+      <label class="setting"><span data-t="language">Language</span>
+        <select id="language"></select>
+      </label>
+      <label class="setting"><span data-t="theme">Theme</span>
+        <select id="theme">
+          <option value="system" data-t="themeSystem">Same as Windows</option>
+          <option value="light" data-t="themeLight">Light</option>
+          <option value="dark" data-t="themeDark">Dark</option>
+        </select>
+      </label>
+      <p class="hint" data-t="settingsNote"></p>
+      <p id="settings-status" class="hint error" role="status"></p>
+      <form method="dialog"><button data-t="close">Close</button></form>
     </dialog>
   </body>
 </html>

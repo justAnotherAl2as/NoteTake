@@ -1,5 +1,6 @@
 // Shows one note as a column of pages and handles edits to it. Also tracks which pages need saving.
 import { ask } from "./dialog.ts";
+import { t } from "./i18n.ts";
 import { History } from "./history.ts";
 import { showMenu, type MenuEntry } from "./menu.ts";
 import { newPage, type Note, type Page, type Paper } from "./note.ts";
@@ -24,7 +25,6 @@ export interface Changes {
   pageIds: string[];
 }
 
-const PAPER_NAMES: Record<Paper, string> = { blank: "Blank", lined: "Lined", grid: "Grid" };
 
 const blurActive = () => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -155,9 +155,9 @@ export class Editor {
   async removePage(page: Page): Promise<void> {
     if (this.note.pages.length === 1) return;
     if (!isEmpty(page) && !(await ask({
-      title: "Remove this page?",
-      message: "Everything on it is removed too. You can undo this.",
-      confirm: "Remove page",
+      title: t.removePageTitle,
+      message: t.removePageMessage,
+      confirm: t.removePage,
       danger: true,
     }))) return;
     if (this.note.pages.includes(page)) this.setPages(this.note.pages.filter(p => p !== page));
@@ -188,13 +188,13 @@ export class Editor {
 
   private pageMenu(page: Page, at?: MenuPoint): void {
     const entries: MenuEntry[] = [
-      { text: "Add page after this one", action: () => this.addPage(page) },
-      { text: "Remove page", enabled: this.note.pages.length > 1, action: () => void this.removePage(page) },
+      { text: t.addPageAfter, action: () => this.addPage(page) },
+      { text: t.removePage, enabled: this.note.pages.length > 1, action: () => void this.removePage(page) },
       "separator",
       {
-        text: "Paper",
-        items: (Object.keys(PAPER_NAMES) as Paper[]).map(paper => ({
-          text: PAPER_NAMES[paper],
+        text: t.paper,
+        items: (["blank", "lined", "grid"] as const satisfies Paper[]).map(paper => ({
+          text: t[paper],
           checked: this.note.paper === paper,
           action: () => { if (paper !== this.note.paper) this.setPaper(paper); },
         })),
@@ -204,6 +204,11 @@ export class Editor {
   }
 
   /* ---------- Display ---------- */
+
+  /** Shows the page bars in the current language. Other fixed text is changed by translatePage(). */
+  refreshText(): void {
+    this.render();
+  }
 
   private view(page: Page): PageView {
     let view = this.views.get(page.id);
@@ -227,10 +232,10 @@ export class Editor {
           else if (this.selectedText?.pageId === page.id) this.selectedText = null;
         },
         onTextMenu: (text, at) => void showMenu([
-          { text: "Make all text the current color", action: () => text.change({ color: settings.colors.text, spans: undefined }) },
-          { text: `Use current text size (${settings.textSize})`, action: () => text.change({ size: settings.textSize }) },
+          { text: t.allTextCurrentColor, action: () => text.change({ color: settings.colors.text, spans: undefined }) },
+          { text: t.useTextSize(settings.textSize), action: () => text.change({ size: settings.textSize }) },
           "separator",
-          { text: "Delete text box", action: () => text.remove() },
+          { text: t.deleteTextBox, action: () => text.remove() },
         ], at),
       });
       this.views.set(page.id, view);
@@ -250,9 +255,9 @@ export class Editor {
 
     const items = pages.map((page, i) => {
       const label = document.createElement("span");
-      label.textContent = `Page ${i + 1} of ${pages.length}`;
+      label.textContent = t.pageOf(i + 1, pages.length);
       const remove = document.createElement("button");
-      remove.textContent = "Remove page";
+      remove.textContent = t.removePage;
       remove.disabled = pages.length === 1;
       remove.addEventListener("click", () => void this.removePage(page));
       const bar = document.createElement("div");
@@ -265,7 +270,7 @@ export class Editor {
     });
     const add = document.createElement("button");
     add.id = "add-page";
-    add.textContent = "Add page";
+    add.textContent = t.addPage;
     add.addEventListener("click", () => this.addPage());
     this.options.pages.replaceChildren(...items, add);
   }

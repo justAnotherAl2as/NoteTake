@@ -45,6 +45,13 @@ To test updates, build with `npm run tauri build -- --no-bundle --config '{"plug
 
 After changing Rust dependencies, regenerate the licence list: `cargo about generate about.hbs -o ../../THIRD-PARTY-NOTICES.txt` in `app/src-tauri` (needs `cargo install cargo-about --features cli`).
 
+## Languages and themes
+
+- Every piece of text the app shows lives in `app/src/i18n.ts`, in English and German. Never write text straight into the HTML or code: add an entry to both languages (`npm test` fails if one is missing). Fixed HTML text uses `data-t`, `data-t-label`, `data-t-title` or `data-t-placeholder`.
+- German uses "du", as apps for students usually do.
+- Interface colors come from the CSS variables at the top of `app/src/styles.css`, with values for light and dark. Pages stay white paper in both themes.
+- Work that waits for accounts or the server, such as settings that follow the account, is written down in `docs/LATER.md`.
+
 ## Writing
 
-Use plain, direct English in docs, messages and the app's text.
+Use plain, direct English in docs, messages and the app's English text.

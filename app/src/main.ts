@@ -9,25 +9,128 @@ import { ask, askText } from "./dialog.ts";
 import { Editor } from "./editor.ts";
 import { menuPoint, showMenu } from "./menu.ts";
 import { PAGE_WIDTH, PAPERS, PEN_SIZES, TEXT_SIZES, clamp, newNote, type Note, type Paper } from "./note.ts";
-import { NewerFormatError, copyNote, upgradeOld } from "./noteFile.ts";
+import { DamagedNoteError, NewerFormatError, copyNote, upgradeOld } from "./noteFile.ts";
+import { LANGUAGES, setLanguage, t, translatePage, type Language } from "./i18n.ts";
+import { THEMES, readPrefs, writePrefs, type Prefs, type StoredPrefs, type Theme } from "./prefs.ts";
 import type { PenReport, Settings, Tool } from "./page.ts";
 import {
   listNotes, loadLegacy, loadMeta, loadNote, retireLegacy, saveMeta, saveNote, trashNote, type NoteSummary,
   noteExists,
 } from "./storage.ts";
 
-const PRESETS = { Black: "#1d2433", Blue: "#2257c4", Red: "#c62828", Green: "#2e7d32", Yellow: "#ffd400" };
+const PRESETS = { black: "#1d2433", blue: "#2257c4", red: "#c62828", green: "#2e7d32", yellow: "#ffd400" } as const;
 const SAVE_DELAY_MS = 500;
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const settings: Settings = {
   tool: "pen",
-  colors: { pen: PRESETS.Black, highlighter: "#ffe066", text: PRESETS.Black },
+  colors: { pen: PRESETS.black, highlighter: "#ffe066", text: PRESETS.black },
   size: 3,
   textSize: 20,
 };
 let notes: NoteSummary[] = [];
-const errorText = (error: unknown) => `${error}`.replace(/^Error: /, "");
+const errorText = (error: unknown) =>
+  error instanceof NewerFormatError ? t.newerFormat
+  : error instanceof DamagedNoteError ? t.damaged
+  : `${error}`.replace(/^Error: /, "");
+
+/* ---------- Settings: language and theme ---------- */
+
+// The last choice is also kept in the browser storage, so the first frame already has the right language
+// and colors. settings.json stays the real copy.
+const PREFS_HINT = "notetake-prefs";
+let prefs: Prefs = readPrefs(localStorage.getItem(PREFS_HINT), navigator.languages).prefs;
+let storedPrefs: StoredPrefs = {};
+const darkSystem = matchMedia("(prefers-color-scheme: dark)");
+
+function applyTheme() {
+  const dark = prefs.theme === "dark" || (prefs.theme === "system" && darkSystem.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  // The title bar and right-click menus are drawn by Windows. null follows the Windows setting.
+  void getCurrentWindow().setTheme(prefs.theme === "system" ? null : prefs.theme).catch(() => {});
+}
+darkSystem.addEventListener("change", applyTheme);
+
+/** Also shows text made by code (note list, pages, toolbar titles) in the new language. */
+function applyLanguage() {
+  setLanguage(prefs.language);
+  document.documentElement.lang = prefs.language;
+  translatePage();
+  for (const b of document.querySelectorAll<HTMLElement>("#colors [data-preset]")) {
+    const name = t[b.dataset.preset as keyof typeof PRESETS];
+    b.title = name;
+    b.setAttribute("aria-label", name);
+  }
+}
+
+function applyPrefs() {
+  applyTheme();
+  applyLanguage();
+  localStorage.setItem(PREFS_HINT, JSON.stringify(prefs));
+}
+applyPrefs();
+
+/** Changes a setting, shows it right away and saves it. */
+async function changePrefs(patch: Partial<Prefs>) {
+  const languageChanged = patch.language !== undefined && patch.language !== prefs.language;
+  const showedSaved = get("status").textContent === t.saved;
+  prefs = { ...prefs, ...patch };
+  applyPrefs();
+  if (languageChanged) {
+    renderList();
+    editor.refreshText();
+    updateColors();
+    if (showedSaved) setStatus(t.saved);
+  }
+  const content = writePrefs(storedPrefs, prefs);
+  try {
+    await invoke("save_settings", { content });
+    storedPrefs = JSON.parse(content);
+    get("settings-status").textContent = "";
+  } catch (error) {
+    get("settings-status").textContent = t.couldNotSaveSettings(errorText(error));
+  }
+}
+
+async function loadPrefs() {
+  try {
+    const loaded = readPrefs(await invoke<string | null>("load_settings"), navigator.languages);
+    storedPrefs = loaded.stored;
+    if (JSON.stringify(loaded.prefs) !== JSON.stringify(prefs)) {
+      prefs = loaded.prefs;
+      applyPrefs();
+    }
+  } catch {
+    // Settings that can't be read are not worth stopping for. The defaults are used.
+  }
+}
+
+function setupSettings() {
+  const language = get<HTMLSelectElement>("language");
+  // Each language is named in itself, so it can be found whatever the current language is.
+  language.replaceChildren(...LANGUAGES.map(code => {
+    setLanguage(code);
+    const option = new Option(t.languageName, code);
+    option.lang = code;
+    return option;
+  }));
+  setLanguage(prefs.language);
+  const theme = get<HTMLSelectElement>("theme");
+  const show = () => {
+    language.value = prefs.language;
+    theme.value = prefs.theme;
+  };
+  language.addEventListener("change", () => {
+    if (LANGUAGES.includes(language.value as Language)) void changePrefs({ language: language.value as Language });
+  });
+  theme.addEventListener("change", () => {
+    if (THEMES.includes(theme.value as Theme)) void changePrefs({ theme: theme.value as Theme });
+  });
+  get("settings").addEventListener("click", () => {
+    show();
+    get<HTMLDialogElement>("settings-box").showModal();
+  });
+}
 
 /* ---------- Saving ---------- */
 
@@ -42,7 +145,7 @@ function setStatus(text: string, isError = false) {
 
 function noteChanged() {
   unsaved = true;
-  setStatus("Saving...");
+  setStatus(t.saving);
   updateControls();
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => void flush(), SAVE_DELAY_MS);
@@ -59,11 +162,11 @@ async function flush(): Promise<boolean> {
       await saveNote(changes.note, changes.pages);
       editor.saved(changes);
       remember(changes.note);
-      if (!unsaved) setStatus("Saved on this device");
+      if (!unsaved) setStatus(t.saved);
     } catch (error) {
       editor.saveFailed(changes);
       unsaved = true;
-      setStatus(`Not saved: ${errorText(error)}`, true);
+      setStatus(t.notSaved(errorText(error)), true);
     }
   });
   await saving;
@@ -78,7 +181,7 @@ function remember(note: Note) {
   renderList();
 }
 const summary = (id: string) => notes.find(n => n.id === id);
-const nameOf = (n: { title: string }) => n.title || "Untitled note";
+const nameOf = (n: { title: string }) => n.title || t.untitled;
 
 function renderList() {
   const item = (n: NoteSummary) => {
@@ -92,8 +195,8 @@ function renderList() {
     const more = document.createElement("button");
     more.className = "more";
     more.textContent = "⋯";
-    more.title = "More options";
-    more.setAttribute("aria-label", `More options for ${nameOf(n)}`);
+    more.title = t.moreOptions;
+    more.setAttribute("aria-label", t.moreOptionsFor(nameOf(n)));
     more.addEventListener("click", () => noteMenu(n.id, more));
     row.addEventListener("contextmenu", e => {
       e.preventDefault();
@@ -110,8 +213,8 @@ function renderList() {
   const pinned = notes.filter(n => n.pinned);
   const others = notes.filter(n => !n.pinned);
   get("notes").replaceChildren(
-    ...(pinned.length ? [heading("Pinned"), ...pinned.map(item)] : []),
-    ...(pinned.length && others.length ? [heading("Notes")] : []),
+    ...(pinned.length ? [heading(t.pinned), ...pinned.map(item)] : []),
+    ...(pinned.length && others.length ? [heading(t.notes)] : []),
     ...others.map(item),
   );
 }
@@ -120,11 +223,11 @@ function noteMenu(id: string, anchor: Element, e?: MouseEvent) {
   const n = summary(id);
   if (!n) return;
   void showMenu([
-    { text: n.pinned ? "Unpin" : "Pin to top", action: () => void setPinned(id, !n.pinned) },
-    { text: "Rename…", action: () => void renameNote(id) },
-    { text: "Duplicate", action: () => void duplicateNote(id) },
+    { text: n.pinned ? t.unpin : t.pin, action: () => void setPinned(id, !n.pinned) },
+    { text: t.renameMenu, action: () => void renameNote(id) },
+    { text: t.duplicate, action: () => void duplicateNote(id) },
     "separator",
-    { text: "Delete…", action: () => void deleteNote(id) },
+    { text: t.deleteMenu, action: () => void deleteNote(id) },
   ], e ? menuPoint(e, anchor) : { x: anchor.getBoundingClientRect().left, y: anchor.getBoundingClientRect().bottom });
 }
 
@@ -142,7 +245,7 @@ async function changeNote(id: string, patch: { title?: string; pinned?: boolean 
     notes = notes.map(n => (n.id === id ? { ...n, ...patch } : n));
     renderList();
   } catch (error) {
-    setStatus(`Could not change the note: ${errorText(error)}`, true);
+    setStatus(t.couldNotChange(errorText(error)), true);
   }
 }
 const setPinned = (id: string, pinned: boolean) => changeNote(id, { pinned });
@@ -150,7 +253,7 @@ const setPinned = (id: string, pinned: boolean) => changeNote(id, { pinned });
 async function renameNote(id: string) {
   const n = summary(id);
   if (!n) return;
-  const title = await askText({ title: "Rename note", label: "Name", value: n.title, confirm: "Rename" });
+  const title = await askText({ title: t.renameTitle, label: t.name, value: n.title, confirm: t.rename });
   if (title !== null) await changeNote(id, { title });
 }
 
@@ -158,13 +261,13 @@ async function duplicateNote(id: string) {
   if (!(await flush())) return;
   try {
     const source = id === editor.note.id ? editor.note : await loadNote(id);
-    const copy = copyNote(source, `${nameOf(source)} (copy)`);
+    const copy = copyNote(source, t.copyName(nameOf(source)));
     await saveNote(copy, copy.pages);
     show(copy, true);
     remember(copy);
-    setStatus("Copy made");
+    setStatus(t.copyMade);
   } catch (error) {
-    setStatus(`Could not copy the note: ${errorText(error)}`, true);
+    setStatus(t.couldNotCopy(errorText(error)), true);
   }
 }
 
@@ -172,9 +275,9 @@ async function deleteNote(id: string) {
   const n = id === editor.note.id ? editor.note : summary(id);
   if (!n) return;
   const confirmed = await ask({
-    title: `Delete "${nameOf(n)}"?`,
-    message: "The note moves to NoteTake's trash folder.",
-    confirm: "Delete",
+    title: t.deleteTitle(nameOf(n)),
+    message: t.deleteMessage,
+    confirm: t.delete,
     danger: true,
   });
   if (!confirmed || !(await flush())) return;
@@ -184,7 +287,7 @@ async function deleteNote(id: string) {
     notes = notes.filter(other => other.id !== id);
     if (isOpen) await openFirst();
     renderList();
-    setStatus("Note deleted");
+    setStatus(t.noteDeleted);
   } catch (error) {
     // Never leave a deleted note on screen, because the next edit would save it again.
     if (isOpen && !summary(id)) show(newNote(), false);
@@ -204,9 +307,9 @@ async function openNote(id: string) {
   if (id === editor.note.id || !(await flush())) return;
   try {
     show(await loadNote(id), true);
-    setStatus("Saved on this device");
+    setStatus(t.saved);
   } catch (error) {
-    setStatus(error instanceof NewerFormatError ? error.message : `Could not open the note: ${errorText(error)}`, true);
+    setStatus(error instanceof NewerFormatError ? t.newerFormat : t.couldNotOpen(errorText(error)), true);
   }
 }
 /** Opens the first pinned note, else the newest. Notes that can't be opened are skipped. */
@@ -225,7 +328,7 @@ async function openFirst() {
 async function createNote() {
   if (!(await flush())) return;
   show(newNote(), false);
-  setStatus("New note, saved once you change it");
+  setStatus(t.newNoteStatus);
 }
 
 /** Converts notes saved by 0.1.x and 0.2.0. The old file is kept in the trash folder as a backup. */
@@ -296,18 +399,34 @@ function updateColors() {
   const custom = get("custom-color");
   custom.style.setProperty("--current", color);
   custom.setAttribute("aria-pressed", String(!matched));
-  custom.title = `More colors (now ${color})`;
+  custom.title = t.moreColorsNow(color);
   updateCursor();
 }
 function showReport({ input, pressure, speed }: PenReport) {
-  get("m-type").textContent = input || "unknown";
+  // Pens report hundreds of times a second. Changing the page that often slows drawing down, so the
+  // numbers are shown at most once per frame.
+  shownReport.type = input || t.unknown;
   if (speed) {
-    get("m-rate").textContent = speed.pointsPerSecond.toFixed(0);
-    get("m-delay").textContent = `${speed.delayMs.toFixed(1)} ms`;
+    shownReport.rate = speed.pointsPerSecond.toFixed(0);
+    shownReport.delay = `${speed.delayMs.toFixed(1)} ms`;
   } else {
-    get("m-pressure").textContent = pressure === null ? "not a pen" : pressure.toFixed(2);
+    shownReport.pressure = pressure === null ? t.notAPen : pressure.toFixed(2);
   }
+  if (reportFrame) return;
+  reportFrame = requestAnimationFrame(() => {
+    reportFrame = 0;
+    for (const [key, id] of [["type", "m-type"], ["rate", "m-rate"], ["delay", "m-delay"], ["pressure", "m-pressure"]] as const) {
+      const value = shownReport[key];
+      const el = get(id);
+      if (value !== undefined && el.textContent !== value) {
+        el.removeAttribute("data-t");
+        el.textContent = value;
+      }
+    }
+  });
 }
+const shownReport: { type?: string; rate?: string; delay?: string; pressure?: string } = {};
+let reportFrame = 0;
 
 /** A slider and a number field that stay in step. Invalid numbers are put back when the field is left. */
 function sizeControl(slider: HTMLInputElement | null, field: HTMLInputElement, range: { min: number; max: number },
@@ -340,9 +459,10 @@ for (const [name, color] of Object.entries(PRESETS)) {
   const button = document.createElement("button");
   button.className = "swatch";
   button.dataset.color = color;
+  button.dataset.preset = name;
   button.style.background = color;
-  button.title = name;
-  button.setAttribute("aria-label", name);
+  button.title = t[name as keyof typeof PRESETS];
+  button.setAttribute("aria-label", button.title);
   button.addEventListener("click", () => setColor(color));
   button.addEventListener("pointerdown", e => e.preventDefault()); // Keeps the cursor in the text box.
   get("colors").insertBefore(button, get("custom-color"));
@@ -382,7 +502,7 @@ const checkForUpdates = setupUpdates({
 get("check-updates").addEventListener("click", async () => {
   const button = get<HTMLButtonElement>("check-updates");
   button.disabled = true;
-  get("update-status").textContent = "Checking…";
+  get("update-status").textContent = t.checking;
   get("update-status").textContent = await checkForUpdates();
   button.disabled = false;
 });
@@ -403,22 +523,24 @@ void getCurrentWindow().onCloseRequested(async event => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (await flush()) return;
   const close = await ask({
-    title: "Close without saving?",
-    message: "The latest changes could not be saved.",
-    confirm: "Close anyway",
+    title: t.closeUnsavedTitle,
+    message: t.closeUnsavedMessage,
+    confirm: t.closeAnyway,
     danger: true,
   });
   if (!close) event.preventDefault();
 });
 
+setupSettings();
+await loadPrefs();
 try {
   const list = await listNotes();
   notes = list.notes;
   const failed = await convertOldNotes();
   if (!unsaved) await openFirst();
   renderList();
-  if (failed.length) setStatus(`Could not convert: ${failed.join(", ")}`, true);
-  else if (list.unreadable.length) setStatus(`Could not read: ${list.unreadable.join(", ")}`, true);
+  if (failed.length) setStatus(t.couldNotConvert(failed.join(", ")), true);
+  else if (list.unreadable.length) setStatus(t.couldNotRead(list.unreadable.join(", ")), true);
 } catch (error) {
-  setStatus(`Could not open your notes: ${errorText(error)}`, true);
+  setStatus(t.couldNotOpenNotes(errorText(error)), true);
 }

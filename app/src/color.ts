@@ -2,6 +2,7 @@
 // and an eyedropper that can pick a color from anywhere on the screen.
 import { invoke } from "@tauri-apps/api/core";
 import { hsvToHex, hsvToRgb, parseHex, rgbToHsv, type Hsv } from "./colorMath.ts";
+import { t, translatePage } from "./i18n.ts";
 
 const RECENT_KEY = "notetake-recent-colors";
 const RECENT_MAX = 10;
@@ -25,17 +26,19 @@ export function createColorPicker(
   panel.className = "color-panel";
   panel.popover = "auto";
   panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", "Choose a color");
+  panel.dataset.tLabel = "chooseColor";
   panel.innerHTML = `
-    <div class="wheel"><canvas aria-label="Color wheel"></canvas><div class="marker"></div></div>
-    <label class="row">Brightness <input class="value" type="range" min="0" max="100" /></label>
+    <div class="wheel"><canvas data-t-label="colorWheel"></canvas><div class="marker"></div></div>
+    <label class="row"><span data-t="brightness"></span> <input class="value" type="range" min="0" max="100" /></label>
     <div class="row">
-      <label>Hex <input class="hex" maxlength="7" spellcheck="false" /></label>
-      <button class="drop">Pick from screen</button>
+      <label><span data-t="hex"></span> <input class="hex" maxlength="7" spellcheck="false" /></label>
+      <button class="drop" data-t="pickFromScreen"></button>
     </div>
-    <p class="hint" hidden>Click anywhere on the screen. Esc or right-click cancels.</p>
-    <div class="recent" role="group" aria-label="Recent colors"></div>`;
+    <p class="hint" hidden data-t="pickHint"></p>
+    <div class="recent" role="group" data-t-label="recentColors"></div>`;
   document.body.append(panel);
+  translatePage(panel);
+  panel.setAttribute("aria-label", t.chooseColor);
   anchor.popoverTargetElement = panel;
 
   const q = <T extends Element>(selector: string) => panel.querySelector<T>(selector)!;
@@ -96,7 +99,7 @@ export function createColorPicker(
       b.className = "swatch";
       b.style.background = color;
       b.title = color;
-      b.setAttribute("aria-label", `Recent color ${color}`);
+      b.setAttribute("aria-label", t.recentColor(color));
       b.addEventListener("click", () => chooseHex(color));
       return b;
     }));

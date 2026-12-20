@@ -1,6 +1,7 @@
 // One paper page: ink on a canvas, with text boxes placed on top.
 import { colorBefore, edit, recolor, runs } from "./textStyle.ts";
 import { drawPaper, drawPiece, drawStroke, touches } from "./ink.ts";
+import { translatePage } from "./i18n.ts";
 import {
   MIN_POINT_DISTANCE, PAGE_HEIGHT, PAGE_WIDTH, clamp, newStroke, newTextBox,
   type InkTool, type Page, type Paper, type Stroke, type TextBox,
@@ -77,6 +78,27 @@ let penSeen = false;
 
 export const isDrawing = () => active !== null;
 
+/** The finger scrolling a page, if any. */
+let scrolling: number | null = null;
+let glideFrame = 0;
+function stopGlide() {
+  cancelAnimationFrame(glideFrame);
+  glideFrame = 0;
+}
+/** Keeps scrolling after a swipe, slowing down until it stops. */
+function glide(root: HTMLElement, speed: { x: number; y: number }) {
+  let last = performance.now();
+  const step = (now: number) => {
+    const dt = now - last;
+    last = now;
+    root.scrollBy(speed.x * dt, speed.y * dt);
+    const slow = Math.pow(0.996, dt);
+    speed = { x: speed.x * slow, y: speed.y * slow };
+    glideFrame = Math.hypot(speed.x, speed.y) > 0.02 ? requestAnimationFrame(step) : 0;
+  };
+  glideFrame = requestAnimationFrame(step);
+}
+
 /** A text box with a style applied. A spans value of undefined removes the spans. */
 function withStyle(text: TextBox, patch: TextStyle): TextBox {
   const next = { ...text, ...patch };
@@ -92,12 +114,17 @@ export function createPageView(o: Options): PageView {
   const element = document.createElement("div");
   element.className = "page";
   const canvas = document.createElement("canvas");
-  canvas.setAttribute("aria-label", "Page");
-  const live = document.createElement("canvas"); // Highlighter strokes while they are being drawn.
+  canvas.dataset.tLabel = "page";
+  // Highlighter strokes while they are being drawn. Hidden and empty otherwise: its blend mode makes the
+  // graphics card redo the whole page for every change, which made drawing and scrolling slow.
+  const live = document.createElement("canvas");
   live.className = "live";
+  live.hidden = true;
+  live.width = live.height = 0;
   const layer = document.createElement("div");
   layer.className = "texts";
   element.append(canvas, live, layer);
+  translatePage(element);
 
   // An opaque canvas: with "desynchronized" (lower pen delay), some graphics cards show transparent areas as black.
   const ctx = canvas.getContext("2d", { desynchronized: true, alpha: false })!;
@@ -121,11 +148,28 @@ export function createPageView(o: Options): PageView {
     if (active?.page === page && active.line?.tool === "pen") drawStroke(ctx, active.line);
   }
 
+  function startLive() {
+    live.width = canvas.width;
+    live.height = canvas.height;
+    live.hidden = false;
+  }
+  function endLive() {
+    live.hidden = true;
+    live.width = live.height = 0;
+  }
+
+  /** Redraws the whole highlighter stroke, at most once per frame, since that is all the screen shows. */
+  let liveFrame = 0;
   function drawLive(line: Stroke) {
-    liveCtx.setTransform(1, 0, 0, 1, 0, 0);
-    liveCtx.clearRect(0, 0, live.width, live.height);
-    liveCtx.setTransform(scale(), 0, 0, scale(), 0, 0);
-    drawStroke(liveCtx, line);
+    if (liveFrame) return;
+    liveFrame = requestAnimationFrame(() => {
+      liveFrame = 0;
+      if (live.hidden) return;
+      liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+      liveCtx.clearRect(0, 0, live.width, live.height);
+      liveCtx.setTransform(scale(), 0, 0, scale(), 0, 0);
+      drawStroke(liveCtx, line);
+    });
   }
 
   /** Canvases only use memory while the page is on or near the screen. */
@@ -134,8 +178,9 @@ export function createPageView(o: Options): PageView {
     element.style.setProperty("--scale", String(cssWidth / PAGE_WIDTH));
     const width = visible ? Math.round(cssWidth * devicePixelRatio) : 0;
     if (canvas.width !== width) {
-      canvas.width = live.width = width;
-      canvas.height = live.height = Math.round(width * PAGE_HEIGHT / PAGE_WIDTH);
+      canvas.width = width;
+      canvas.height = Math.round(width * PAGE_HEIGHT / PAGE_WIDTH);
+      if (!live.hidden) startLive();
       redraw();
     }
     for (const area of layer.querySelectorAll("textarea")) fitText(area);
@@ -158,6 +203,7 @@ export function createPageView(o: Options): PageView {
 
   function addSamples(input: ActiveInput, e: PointerEvent) {
     const all = e.getCoalescedEvents(); // Every pen sample, not just one per frame.
+    let erased = false;
     for (const sample of all.length ? all : [e]) {
       const [x, y] = position(sample);
       if (input.line) {
@@ -170,24 +216,28 @@ export function createPageView(o: Options): PageView {
         const left = page.strokes.filter(s => !touches(s, x, y));
         if (left.length !== page.strokes.length) {
           page.strokes = left;
-          redraw();
+          erased = true;
         }
       }
       input.samples++;
     }
+    if (erased) redraw(); // Once for all samples, not once per sample.
     if (input.line?.tool === "highlighter") drawLive(input.line);
     input.delays.push(performance.now() - e.timeStamp);
     o.onReport({ input: e.pointerType, pressure: e.pointerType === "pen" ? e.pressure : null });
   }
 
   element.addEventListener("pointerdown", e => {
+    stopGlide();
     if (active || (e.target as Element).closest(".textbox")) return;
     o.onTextFocus(null);
     if (e.pointerType === "pen" && !penSeen) {
       penSeen = true;
-      document.body.classList.add("pen-used"); // From now on, fingers scroll instead of drawing.
+      document.body.classList.add("pen-used");
     }
-    if (e.pointerType === "touch" && penSeen) return;
+    // Once a pen was used, fingers scroll instead of drawing. This is done here and not with CSS touch-action,
+    // because on Windows touch-action applies to pens too: allowing finger scrolling made pen strokes scroll.
+    if (e.pointerType === "touch" && penSeen) return fingerScroll(e);
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.preventDefault();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -196,6 +246,7 @@ export function createPageView(o: Options): PageView {
     const tool = penEraser ? "eraser" : settings.tool;
     if (tool === "text") return addText(position(e));
     element.setPointerCapture(e.pointerId);
+    if (tool === "highlighter") startLive();
     active = {
       page,
       pointer: e.pointerId,
@@ -226,12 +277,42 @@ export function createPageView(o: Options): PageView {
       });
     }
     if (input.line?.tool === "highlighter") {
-      liveCtx.clearRect(0, 0, live.width, live.height);
+      endLive();
       drawStroke(ctx, input.line);
     }
     const after = input.line ? [...input.before, input.line] : page.strokes;
     if (after !== input.before) o.commitStrokes(input.before, after);
   }
+  /** Scrolls the note while one finger moves. A quick swipe keeps scrolling for a moment. */
+  function fingerScroll(e: PointerEvent) {
+    if (scrolling !== null) return; // Only the first finger scrolls.
+    e.preventDefault();
+    stopGlide();
+    scrolling = e.pointerId;
+    element.setPointerCapture(e.pointerId);
+    const root = o.scrollRoot;
+    let last = { x: e.clientX, y: e.clientY, time: e.timeStamp };
+    let speed = { x: 0, y: 0 }; // Pixels per millisecond.
+    const move = (m: PointerEvent) => {
+      if (m.pointerId !== scrolling) return;
+      const dx = last.x - m.clientX, dy = last.y - m.clientY, dt = Math.max(1, m.timeStamp - last.time);
+      root.scrollBy(dx, dy);
+      speed = { x: 0.8 * (dx / dt) + 0.2 * speed.x, y: 0.8 * (dy / dt) + 0.2 * speed.y };
+      last = { x: m.clientX, y: m.clientY, time: m.timeStamp };
+    };
+    const end = (m: PointerEvent) => {
+      if (m.pointerId !== scrolling) return;
+      scrolling = null;
+      element.removeEventListener("pointermove", move);
+      element.removeEventListener("pointerup", end);
+      element.removeEventListener("pointercancel", end);
+      if (m.type === "pointerup" && m.timeStamp - last.time < 50) glide(root, speed);
+    };
+    element.addEventListener("pointermove", move);
+    element.addEventListener("pointerup", end);
+    element.addEventListener("pointercancel", end);
+  }
+
   element.addEventListener("pointerup", finish);
   element.addEventListener("pointercancel", finish);
   element.addEventListener("contextmenu", e => {
@@ -276,12 +357,11 @@ export function createPageView(o: Options): PageView {
     box.dataset.id = id;
     const handle = document.createElement("div");
     handle.className = "handle";
-    handle.title = "Drag to move";
+    handle.dataset.tTitle = "dragToMove";
     const remove = document.createElement("button");
     remove.className = "remove";
     remove.textContent = "×";
-    remove.title = "Delete text box";
-    remove.setAttribute("aria-label", "Delete text box");
+    remove.dataset.tTitle = remove.dataset.tLabel = "deleteTextBox";
     // The textarea's own letters are invisible. The colored letters are drawn by `shown` underneath it.
     const shown = document.createElement("div");
     shown.className = "shown";
@@ -289,8 +369,9 @@ export function createPageView(o: Options): PageView {
     const area = document.createElement("textarea");
     area.rows = 1;
     area.spellcheck = true;
-    area.setAttribute("aria-label", "Text box");
+    area.dataset.tLabel = "textBox";
     box.append(handle, remove, shown, area);
+    translatePage(box);
 
     area.addEventListener("focus", () => {
       const isNew = newBox === id;
