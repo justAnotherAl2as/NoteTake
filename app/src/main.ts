@@ -1,15 +1,16 @@
 // Connects the toolbar, the note list, the editor and saving.
-import { invoke } from "@tauri-apps/api/core";
+import { IS_WEB, appVersion, invoke, onWindowClose, setWindowTheme } from "./platform.ts";
 import { setupUpdates } from "./updates.ts";
-import { getVersion } from "@tauri-apps/api/app";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createColorPicker } from "./color.ts";
 import { inkCursor } from "./cursor.ts";
 import { ask, askText } from "./dialog.ts";
 import { Editor } from "./editor.ts";
 import { menuPoint, showMenu } from "./menu.ts";
 import { PAGE_WIDTH, PAPERS, PEN_SIZES, TEXT_SIZES, clamp, newNote, type Note, type Paper } from "./note.ts";
-import { DamagedNoteError, NewerFormatError, copyNote, upgradeOld } from "./noteFile.ts";
+import {
+  DamagedNoteError, NOTE_FILE_EXTENSION, NewerFormatError, NotANoteFileError, copyNote, fromNoteFile, noteFileName,
+  toNoteFile, upgradeOld,
+} from "./noteFile.ts";
 import { LANGUAGES, setLanguage, t, translatePage, type Language } from "./i18n.ts";
 import { THEMES, readPrefs, writePrefs, type Prefs, type StoredPrefs, type Theme } from "./prefs.ts";
 import type { PenReport, Settings, Tool } from "./page.ts";
@@ -32,6 +33,7 @@ let notes: NoteSummary[] = [];
 const errorText = (error: unknown) =>
   error instanceof NewerFormatError ? t.newerFormat
   : error instanceof DamagedNoteError ? t.damaged
+  : error instanceof NotANoteFileError ? t.notANoteFile
   : `${error}`.replace(/^Error: /, "");
 
 /* ---------- Settings: language and theme ---------- */
@@ -47,7 +49,7 @@ function applyTheme() {
   const dark = prefs.theme === "dark" || (prefs.theme === "system" && darkSystem.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   // The title bar and right-click menus are drawn by Windows. null follows the Windows setting.
-  void getCurrentWindow().setTheme(prefs.theme === "system" ? null : prefs.theme).catch(() => {});
+  setWindowTheme(prefs.theme === "system" ? null : prefs.theme);
 }
 darkSystem.addEventListener("change", applyTheme);
 
@@ -63,6 +65,12 @@ function applyLanguage() {
   }
 }
 
+// The web editor keeps nothing, so some text differs. data-t-web names the web editor's text.
+document.documentElement.dataset.platform = IS_WEB ? "web" : "app";
+if (IS_WEB) for (const el of document.querySelectorAll<HTMLElement>("[data-t-web]")) el.dataset.t = el.dataset.tWeb;
+/** What the status shows while nothing is wrong. */
+const savedText = () => (IS_WEB ? t.webStatus : t.saved);
+
 function applyPrefs() {
   applyTheme();
   applyLanguage();
@@ -73,14 +81,14 @@ applyPrefs();
 /** Changes a setting, shows it right away and saves it. */
 async function changePrefs(patch: Partial<Prefs>) {
   const languageChanged = patch.language !== undefined && patch.language !== prefs.language;
-  const showedSaved = get("status").textContent === t.saved;
+  const showedSaved = get("status").textContent === savedText();
   prefs = { ...prefs, ...patch };
   applyPrefs();
   if (languageChanged) {
     renderList();
     editor.refreshText();
     updateColors();
-    if (showedSaved) setStatus(t.saved);
+    if (showedSaved) setStatus(savedText());
   }
   const content = writePrefs(storedPrefs, prefs);
   try {
@@ -145,7 +153,8 @@ function setStatus(text: string, isError = false) {
 
 function noteChanged() {
   unsaved = true;
-  setStatus(t.saving);
+  notDownloaded.add(editor.note.id);
+  setStatus(IS_WEB ? t.webStatus : t.saving);
   updateControls();
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => void flush(), SAVE_DELAY_MS);
@@ -162,7 +171,7 @@ async function flush(): Promise<boolean> {
       await saveNote(changes.note, changes.pages);
       editor.saved(changes);
       remember(changes.note);
-      if (!unsaved) setStatus(t.saved);
+      if (!unsaved) setStatus(savedText());
     } catch (error) {
       editor.saveFailed(changes);
       unsaved = true;
@@ -226,6 +235,7 @@ function noteMenu(id: string, anchor: Element, e?: MouseEvent) {
     { text: n.pinned ? t.unpin : t.pin, action: () => void setPinned(id, !n.pinned) },
     { text: t.renameMenu, action: () => void renameNote(id) },
     { text: t.duplicate, action: () => void duplicateNote(id) },
+    ...(IS_WEB ? [{ text: t.download, action: () => void downloadNote(id) }] : []),
     "separator",
     { text: t.deleteMenu, action: () => void deleteNote(id) },
   ], e ? menuPoint(e, anchor) : { x: anchor.getBoundingClientRect().left, y: anchor.getBoundingClientRect().bottom });
@@ -276,7 +286,7 @@ async function deleteNote(id: string) {
   if (!n) return;
   const confirmed = await ask({
     title: t.deleteTitle(nameOf(n)),
-    message: t.deleteMessage,
+    message: IS_WEB ? t.deleteMessageWeb : t.deleteMessage,
     confirm: t.delete,
     danger: true,
   });
@@ -285,6 +295,7 @@ async function deleteNote(id: string) {
   try {
     if (summary(id)) await trashNote(id);
     notes = notes.filter(other => other.id !== id);
+    notDownloaded.delete(id);
     if (isOpen) await openFirst();
     renderList();
     setStatus(t.noteDeleted);
@@ -307,7 +318,7 @@ async function openNote(id: string) {
   if (id === editor.note.id || !(await flush())) return;
   try {
     show(await loadNote(id), true);
-    setStatus(t.saved);
+    setStatus(savedText());
   } catch (error) {
     setStatus(error instanceof NewerFormatError ? t.newerFormat : t.couldNotOpen(errorText(error)), true);
   }
@@ -328,7 +339,50 @@ async function openFirst() {
 async function createNote() {
   if (!(await flush())) return;
   show(newNote(), false);
-  setStatus(t.newNoteStatus);
+  setStatus(IS_WEB ? t.webStatus : t.newNoteStatus);
+}
+
+/* ---------- Note files: download (web editor) and import (both) ---------- */
+
+/** Notes changed since they were last downloaded. The web editor warns before they are lost. */
+const notDownloaded = new Set<string>();
+
+async function downloadNote(id: string) {
+  if (!(await flush())) return;
+  try {
+    const note = id === editor.note.id ? editor.note : await loadNote(id);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([toNoteFile(note)], { type: "application/json" }));
+    link.download = noteFileName(note.title, t.untitled);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    notDownloaded.delete(id);
+    setStatus(t.downloaded);
+  } catch (error) {
+    setStatus(t.couldNotDownload(errorText(error)), true);
+  }
+}
+
+/** Opens a .notetake file as a new note. It gets new ids, so importing never replaces an existing note. */
+function importNote() {
+  const picker = document.createElement("input");
+  picker.type = "file";
+  picker.accept = `${NOTE_FILE_EXTENSION},application/json`;
+  picker.addEventListener("change", async () => {
+    const file = picker.files?.[0];
+    if (!file || !(await flush())) return;
+    try {
+      const source = fromNoteFile(await file.text());
+      const note = copyNote(source, source.title);
+      await saveNote(note, note.pages);
+      show(note, true);
+      remember(note);
+      setStatus(t.imported(nameOf(note)));
+    } catch (error) {
+      setStatus(t.couldNotImport(errorText(error)), true);
+    }
+  });
+  picker.click();
 }
 
 /** Converts notes saved by 0.1.x and 0.2.0. The old file is kept in the trash folder as a backup. */
@@ -490,10 +544,18 @@ get("undo").addEventListener("click", () => editor.undo());
 get("redo").addEventListener("click", () => editor.redo());
 get("new-note").addEventListener("click", () => void createNote());
 get("delete-note").addEventListener("click", () => void deleteNote(editor.note.id));
+get("download-note").addEventListener("click", () => void downloadNote(editor.note.id));
+get("import-note").addEventListener("click", importNote);
+if (IS_WEB) {
+  // Browsers show their own "Leave site?" question. They don't allow custom text.
+  addEventListener("beforeunload", e => {
+    if (notDownloaded.size) e.preventDefault();
+  });
+}
 get("about").addEventListener("click", () => get<HTMLDialogElement>("about-box").showModal());
 
 const checkForUpdates = setupUpdates({
-  automatic: !(await invoke<boolean>("test_mode").catch(() => false)),
+  automatic: !IS_WEB && !(await invoke<boolean>("test_mode").catch(() => false)),
   async saveAll() {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     return flush();
@@ -506,7 +568,7 @@ get("check-updates").addEventListener("click", async () => {
   get("update-status").textContent = await checkForUpdates();
   button.disabled = false;
 });
-void getVersion().then(version => { get("version").textContent = version; });
+void appVersion().then(version => { get("version").textContent = version; });
 
 addEventListener("keydown", e => {
   // Text fields keep their own undo.
@@ -519,7 +581,7 @@ addEventListener("keydown", e => {
 
 /* ---------- Start and close ---------- */
 
-void getCurrentWindow().onCloseRequested(async event => {
+onWindowClose(async cancel => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (await flush()) return;
   const close = await ask({
@@ -528,7 +590,7 @@ void getCurrentWindow().onCloseRequested(async event => {
     confirm: t.closeAnyway,
     danger: true,
   });
-  if (!close) event.preventDefault();
+  if (!close) cancel();
 });
 
 setupSettings();
@@ -539,6 +601,7 @@ try {
   const failed = await convertOldNotes();
   if (!unsaved) await openFirst();
   renderList();
+  if (IS_WEB) setStatus(t.webStatus); // Says from the start that nothing is kept.
   if (failed.length) setStatus(t.couldNotConvert(failed.join(", ")), true);
   else if (list.unreadable.length) setStatus(t.couldNotRead(list.unreadable.join(", ")), true);
 } catch (error) {

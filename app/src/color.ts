@@ -1,6 +1,6 @@
 // The color picker: a color wheel, a brightness slider, a hex field, recent colors,
 // and an eyedropper that can pick a color from anywhere on the screen.
-import { invoke } from "@tauri-apps/api/core";
+import { canPickFromScreen, invoke } from "./platform.ts";
 import { hsvToHex, hsvToRgb, parseHex, rgbToHsv, type Hsv } from "./colorMath.ts";
 import { t, translatePage } from "./i18n.ts";
 
@@ -120,6 +120,7 @@ export function createColorPicker(
   value.addEventListener("input", () => choose({ ...hsv, v: value.valueAsNumber / 100 }, value));
   hex.addEventListener("input", () => hex.classList.toggle("invalid", !chooseHex(hex.value, hex)));
   hex.addEventListener("change", () => { hex.classList.remove("invalid"); show(); });
+  drop.hidden = !canPickFromScreen;
   drop.addEventListener("click", async () => {
     const before = hsv;
     let picking = true;

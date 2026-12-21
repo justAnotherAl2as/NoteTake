@@ -1,23 +1,13 @@
-// Native right-click menus.
-import { invoke } from "@tauri-apps/api/core";
-import { LogicalPosition } from "@tauri-apps/api/dpi";
-import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
+// Right-click menus: Windows menus in the app, menus drawn by the page in the web editor.
+import { invoke, popupMenu } from "./platform.ts";
 
 export type MenuEntry =
   | { text: string; action?: () => void; enabled?: boolean; checked?: boolean; items?: MenuEntry[] }
   | "separator";
-type Item = NonNullable<MenuOptions["items"]>[number];
 
 /** In test mode, menus are stored on window.lastMenu instead of shown, so tests can run their actions. */
 const testMode = invoke<boolean>("test_mode").catch(() => false);
 let showing = false;
-
-function toItem(entry: MenuEntry): Item {
-  if (entry === "separator") return { item: "Separator" };
-  const { text, action, enabled = true, checked, items } = entry;
-  if (items) return { text, enabled, items: items.map(toItem) };
-  return checked === undefined ? { text, enabled, action } : { text, enabled, checked, action };
-}
 
 /** Shows a menu at a point in the window, or at the mouse if no point is given. */
 export async function showMenu(entries: MenuEntry[], at?: { x: number; y: number }): Promise<void> {
@@ -28,11 +18,7 @@ export async function showMenu(entries: MenuEntry[], at?: { x: number; y: number
   if (showing) return; // One menu at a time.
   showing = true;
   try {
-    const menu = await Menu.new({ items: entries.map(toItem) });
-    // popup() returns once the menu is closed. Closing a menu while another opens froze the app, so each
-    // menu is released only after it is gone.
-    await menu.popup(at ? new LogicalPosition(at.x, at.y) : undefined);
-    await menu.close();
+    await popupMenu(entries, at);
   } finally {
     showing = false;
   }

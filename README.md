@@ -7,6 +7,8 @@ A note-taking app for students, with typing and drawing. It works fully offline.
 
 **Status:** early demo. The Windows app has GoodNotes-style paper pages with a pen, highlighter, eraser, text boxes and a color picker, and saves notes on the device. The server and syncing do not exist yet.
 
+**Try it in the browser:** https://justanotheral2as.github.io/WebNoteTake/. The web editor saves nothing; download a note to keep it, and import it into the Windows app with **Import note…**.
+
 ## Installing
 
 Download `NoteTake_<version>_x64-setup.exe` from the [latest release](https://github.com/justAnotherAl2as/NoteTake/releases/latest). The installer is not code-signed yet, so Windows SmartScreen may warn about it.
@@ -18,13 +20,15 @@ From version 0.3.0, NoteTake updates itself. It checks GitHub shortly after star
 | Folder or file | What it is |
 | :--- | :--- |
 | `app/` | The Windows app: TypeScript with Tauri |
-| `app/src/` | Pages, ink, text boxes, color picker, undo and the note format |
+| `app/src/` | Pages, ink, text boxes, color picker, undo and the note format. Shared by the Windows app and the web editor |
+| `app/src/platform.ts`, `platform.web.ts` | The only parts that differ between the Windows app and the web editor |
 | `app/src-tauri/` | The Rust part: note files, and the screen eyedropper on Windows |
 | `concepts_brief.md` | How the whole project is meant to work |
 | `docs/FORMAT.md` | How notes are stored, and the rules that keep old notes working |
 | `app/tests/fixtures/` | Sample notes from every released format, opened by the tests |
 | `CLAUDE.md` | Instructions for AI assistants working on the project |
 | `scripts/latest-json.mjs` | Writes the `latest.json` file that installed copies check for updates |
+| `scripts/publish-web.mjs` | Copies the built web editor into the WebNoteTake repo, which GitHub Pages serves |
 | `THIRD-PARTY-NOTICES.txt` | Licences of the open-source software built into the app |
 
 ## Building the app on Windows

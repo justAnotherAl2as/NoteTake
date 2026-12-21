@@ -139,6 +139,21 @@ const en = {
   themeLight: "Light",
   themeDark: "Dark",
   settingsNote: "Settings are saved on this device.",
+
+  // Note files and the web editor
+  importNote: "Import note…",
+  downloadNote: "Download note",
+  download: "Download",
+  downloaded: "Downloaded",
+  imported: (name: string) => `Imported "${name}"`,
+  couldNotImport: (why: string) => `Could not import: ${why}`,
+  couldNotDownload: (why: string) => `Could not download: ${why}`,
+  notANoteFile: "This is not a NoteTake note file.",
+  webStatus: "Not saved. Download the note to keep it.",
+  deleteMessageWeb: "It is gone for good, unless you downloaded it.",
+  licenceFilesWeb: "The full terms, and the licences of the software it uses, are with the source code:",
+  settingsNoteWeb: "Settings are saved in this browser. Notes are not.",
+  getWindowsApp: "Get the Windows app",
 };
 
 export type Strings = { [K in keyof typeof en]: (typeof en)[K] extends string ? string : (typeof en)[K] };
@@ -269,6 +284,20 @@ const de: Strings = {
   themeLight: "Hell",
   themeDark: "Dunkel",
   settingsNote: "Die Einstellungen werden auf diesem Gerät gespeichert.",
+
+  importNote: "Notiz importieren…",
+  downloadNote: "Notiz herunterladen",
+  download: "Herunterladen",
+  downloaded: "Heruntergeladen",
+  imported: name => `„${name}“ importiert`,
+  couldNotImport: why => `Import nicht möglich: ${why}`,
+  couldNotDownload: why => `Herunterladen nicht möglich: ${why}`,
+  notANoteFile: "Das ist keine NoteTake-Notizdatei.",
+  webStatus: "Nicht gespeichert. Lade die Notiz herunter, um sie zu behalten.",
+  deleteMessageWeb: "Sie ist dann endgültig weg, außer du hast sie heruntergeladen.",
+  licenceFilesWeb: "Die vollständigen Bedingungen und die Lizenzen der verwendeten Software liegen beim Quellcode:",
+  settingsNoteWeb: "Die Einstellungen werden in diesem Browser gespeichert, Notizen nicht.",
+  getWindowsApp: "Windows-App herunterladen",
 };
 
 const ALL: Record<Language, Strings> = { en, de };

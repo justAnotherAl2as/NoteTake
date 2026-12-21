@@ -45,6 +45,22 @@ To test updates, build with `npm run tauri build -- --no-bundle --config '{"plug
 
 After changing Rust dependencies, regenerate the licence list: `cargo about generate about.hbs -o ../../THIRD-PARTY-NOTICES.txt` in `app/src-tauri` (needs `cargo install cargo-about --features cli`).
 
+## Windows app and web editor
+
+The same code in `app/src/` is both the Windows app and the web editor (https://justanotheral2as.github.io/WebNoteTake/). Everything that differs lives in `app/src/platform.ts` (Windows) and `app/src/platform.web.ts` (browser); the web build swaps one for the other (`vite.config.ts`). Nothing else may import `@tauri-apps`. `platform.check.ts` makes `tsc` fail if the two files stop matching. Other differences use `IS_WEB`, or the `web-only` / `app-only` classes in the HTML.
+
+The web editor saves no notes: they live in memory until the tab closes. Settings are kept in the browser. People keep notes by downloading `.notetake` files (see `docs/FORMAT.md`).
+
+To publish the web editor, with every release:
+
+```sh
+cd app && npm run build:web
+node ../scripts/publish-web.mjs ../../WebNoteTake   # the WebNoteTake repo folder
+cd ../../WebNoteTake && git add -A && git commit -m "NoteTake X.Y.Z" && git push
+```
+
+To run it locally: `npm run dev:web` in `app/`, then open http://localhost:1430.
+
 ## Languages and themes
 
 - Every piece of text the app shows lives in `app/src/i18n.ts`, in English and German. Never write text straight into the HTML or code: add an entry to both languages (`npm test` fails if one is missing). Fixed HTML text uses `data-t`, `data-t-label`, `data-t-title` or `data-t-placeholder`.

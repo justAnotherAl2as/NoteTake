@@ -1,7 +1,7 @@
 // Updates: checked shortly after start and every 6 hours, plus the button in About.
 // An update is downloaded in the background and only installed after the user agrees.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./platform.ts";
 import { ask } from "./dialog.ts";
 import { t } from "./i18n.ts";
 

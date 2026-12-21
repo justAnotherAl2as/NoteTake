@@ -186,3 +186,39 @@ export function copyNote(note: Note, title: string): Note {
     pages: note.pages.map(p => ({ ...structuredClone(p), id: newId() })),
   };
 }
+
+/* ---------- Single-file notes (.notetake): downloads from the web editor, imports into the app ---------- */
+
+export const NOTE_FILE_TYPE = "notetake-note";
+export const NOTE_FILE_EXTENSION = ".notetake";
+
+/** The file is not a NoteTake note at all. */
+export class NotANoteFileError extends Error {
+  constructor() {
+    super("This is not a NoteTake note file.");
+  }
+}
+
+/** One note in one file: note.json and the page files, exactly as they are stored. See docs/FORMAT.md. */
+export function toNoteFile(note: Note): string {
+  return JSON.stringify({ type: NOTE_FILE_TYPE, note: toMeta(note), pages: note.pages.map(toStoredPage) });
+}
+
+/** Reads a .notetake file. Throws NotANoteFileError, NewerFormatError or DamagedNoteError. */
+export function fromNoteFile(text: string): Note {
+  let file: { type?: unknown; note?: unknown; pages?: unknown } | null;
+  try {
+    file = JSON.parse(text);
+  } catch {
+    throw new NotANoteFileError();
+  }
+  if (!file || typeof file !== "object" || file.type !== NOTE_FILE_TYPE) throw new NotANoteFileError();
+  if (!Array.isArray(file.pages)) throw new DamagedNoteError();
+  return fromStored(file.note, file.pages);
+}
+
+/** A file name for downloading a note. */
+export function noteFileName(title: string, fallback: string): string {
+  const name = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || fallback;
+  return name.replace(/\.+$/, "") + NOTE_FILE_EXTENSION;
+}

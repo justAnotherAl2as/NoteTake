@@ -1,14 +1,16 @@
 {
   "name": "notetake",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "test": "node --test \"src/**/*.test.ts\"",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:web": "tsc && vite build --mode web",
+    "dev:web": "vite --mode web --port 1430"
   },
   "dependencies": {
     "@tauri-apps/api": "^2"

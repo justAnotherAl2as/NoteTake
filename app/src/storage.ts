@@ -1,5 +1,6 @@
-// Note files on this device. The Rust side (src-tauri/src/notes.rs) does the reading and writing.
-import { invoke } from "@tauri-apps/api/core";
+// Note files. In the Windows app the Rust side (src-tauri/src/notes.rs) reads and writes them; the web editor
+// keeps them in memory only (platform.web.ts).
+import { invoke } from "./platform.ts";
 import type { Note, Page } from "./note.ts";
 import { DamagedNoteError, FORMAT, NewerFormatError, fromStored, isNewer, toMeta, toStoredPage, type StoredMeta } from "./noteFile.ts";
 

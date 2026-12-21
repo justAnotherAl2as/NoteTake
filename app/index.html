@@ -11,8 +11,10 @@
   <body>
     <aside>
       <button id="new-note" data-t="newNote">New note</button>
+      <button id="import-note" class="quiet" data-t="importNote">Import note…</button>
       <nav id="notes" aria-label="Notes" data-t-label="notes"></nav>
       <div class="bottom">
+        <a class="web-only" href="https://github.com/justAnotherAl2as/NoteTake/releases/latest" target="_blank" rel="noopener" data-t="getWindowsApp">Get the Windows app</a>
         <button id="settings" data-t="settings">Settings</button>
         <button id="about" data-t="about">About</button>
       </div>
@@ -53,6 +55,7 @@
           <button id="undo" data-t="undo">Undo</button>
           <button id="redo" data-t="redo">Redo</button>
         </div>
+        <button id="download-note" class="web-only" data-t="downloadNote">Download note</button>
         <button id="delete-note" data-t="deleteNote">Delete note</button>
         <span id="status" role="status"></span>
       </header>
@@ -71,10 +74,10 @@
       <h2 id="about-title">NoteTake <span id="version"></span></h2>
       <p>Copyright © 2026 Al2as (Al'two'as)</p>
       <p data-t="licence"></p>
-      <p data-t="licenceFiles"></p>
+      <p data-t="licenceFiles" data-t-web="licenceFilesWeb"></p>
       <p class="link">https://github.com/justAnotherAl2as/NoteTake</p>
-      <p id="update-status" role="status"></p>
-      <form method="dialog"><button type="button" id="check-updates" data-t="checkUpdates">Check for updates</button> <button data-t="close">Close</button></form>
+      <p id="update-status" class="app-only" role="status"></p>
+      <form method="dialog"><button type="button" id="check-updates" class="app-only" data-t="checkUpdates">Check for updates</button> <button data-t="close">Close</button></form>
     </dialog>
     <dialog id="settings-box" aria-labelledby="settings-title">
       <h2 id="settings-title" data-t="settings">Settings</h2>
@@ -88,7 +91,7 @@
           <option value="dark" data-t="themeDark">Dark</option>
         </select>
       </label>
-      <p class="hint" data-t="settingsNote"></p>
+      <p class="hint" data-t="settingsNote" data-t-web="settingsNoteWeb"></p>
       <p id="settings-status" class="hint error" role="status"></p>
       <form method="dialog"><button data-t="close">Close</button></form>
     </dialog>

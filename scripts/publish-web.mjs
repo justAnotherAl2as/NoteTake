@@ -1,0 +1,33 @@
+// Copies the built web editor into the WebNoteTake repo folder, which GitHub Pages serves.
+// Usage: node scripts/publish-web.mjs <WebNoteTake folder>
+// Build first with `npm run build:web` in app/. Then commit and push the WebNoteTake folder.
+import fs from "node:fs";
+import path from "node:path";
+
+const root = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "..");
+const target = process.argv[2];
+const dist = path.join(root, "app", "dist-web");
+if (!target) throw new Error("Usage: node scripts/publish-web.mjs <WebNoteTake folder>");
+if (!fs.existsSync(path.join(dist, "index.html"))) throw new Error("Build the web editor first: npm run build:web in app/");
+if (!fs.existsSync(path.join(target, ".git"))) throw new Error(`${target} is not a git repo. Refusing to replace its files.`);
+const { version } = JSON.parse(fs.readFileSync(path.join(root, "app", "package.json"), "utf8"));
+
+// Everything is replaced except the repo itself, so files of older builds don't pile up.
+for (const name of fs.readdirSync(target)) {
+  if (name !== ".git") fs.rmSync(path.join(target, name), { recursive: true, force: true });
+}
+fs.cpSync(dist, target, { recursive: true });
+fs.copyFileSync(path.join(root, "LICENSE"), path.join(target, "LICENSE"));
+fs.copyFileSync(path.join(root, "NOTICE"), path.join(target, "NOTICE"));
+fs.writeFileSync(path.join(target, ".nojekyll"), ""); // Serve the files as they are.
+fs.writeFileSync(path.join(target, "README.md"), `# NoteTake web editor
+
+The browser version of [NoteTake](https://github.com/justAnotherAl2as/NoteTake): **https://justanotheral2as.github.io/WebNoteTake/**
+
+Nothing is saved: notes are gone when the tab closes. Use **Download note** to keep a note as a \`.notetake\` file, and **Import note…** to open it again here or in the Windows app.
+
+This repo only holds the built files of NoteTake ${version}. The source code, the issue tracker and the Windows app are in the [NoteTake repo](https://github.com/justAnotherAl2as/NoteTake). Don't edit the files here: they are replaced by \`scripts/publish-web.mjs\` there.
+
+Licence: GNU AGPL 3.0 with an author-credit term, see \`LICENSE\` and \`NOTICE\`.
+`);
+console.log(`Copied NoteTake ${version} web editor to ${target}`);

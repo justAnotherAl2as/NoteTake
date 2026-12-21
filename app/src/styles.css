@@ -10,6 +10,9 @@
   --shadow: rgb(0 0 0 / .5); --backdrop: rgb(0 0 0 / .55);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+/* Parts only the Windows app or only the web editor has. main.ts sets data-platform. */
+:root:not([data-platform="web"]) .web-only, :root[data-platform="web"] .app-only { display: none !important; }
 body { margin: 0; height: 100vh; display: flex; background: var(--bg); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
 button, input, select { font: inherit; color: inherit; }
 button, select { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
@@ -30,7 +33,17 @@ nav h2 { margin: 8px 0 2px; padding: 0 10px; color: var(--muted); font-size: 12p
 .note-item .more { flex: none; padding: 2px 6px; color: var(--muted); opacity: 0; }
 .note-item:is(:hover, :focus-within, [aria-current]) .more { opacity: 1; }
 aside .bottom { margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
-aside .bottom button { border-color: transparent; background: transparent; color: var(--muted); text-align: left; }
+aside .bottom :is(button, a), aside button.quiet { border: 1px solid transparent; background: transparent; color: var(--muted); text-align: left; }
+aside .bottom a { padding: 3px 10px; border-radius: 6px; text-decoration: none; }
+aside .bottom a:hover { border-color: var(--accent); }
+
+/* Menus in the web editor (the Windows app uses Windows menus) */
+.web-menu { position: fixed; z-index: 10; min-width: 200px; padding: 4px; display: flex; flex-direction: column; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); }
+.web-menu button { border: 0; border-radius: 4px; background: transparent; text-align: left; padding: 4px 12px 4px 28px; position: relative; }
+.web-menu button:is(:hover, :focus-visible):not(:disabled), .web-menu button[aria-expanded="true"] { background: var(--current); outline: 0; }
+.web-menu [aria-checked="true"]::before { content: "✓"; position: absolute; left: 10px; }
+.web-menu [aria-haspopup]::after { content: "›"; position: absolute; right: 10px; }
+.web-menu hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 
 /* Toolbar */
 #workspace { flex: 1; min-width: 0; overflow-y: auto; }

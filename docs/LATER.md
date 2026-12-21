@@ -31,5 +31,5 @@ Work that is decided but waits for something else to exist first. When you start
 
 ## Other ideas put off
 
-- **Web version:** anonymous use, or linked to a school server with a code. One static site could hold the web app, the downloads and `latest.json`.
+- **Web version with an account:** the anonymous web editor exists since 0.5.0. Linking it to a school server with a code waits for the server. Then the server could also keep the notes, which the web editor can't do today.
 - **Move `latest.json`:** if it moves away from GitHub releases, the old address must keep working, because installed copies only know that one.

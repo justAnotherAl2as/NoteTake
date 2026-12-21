@@ -202,12 +202,13 @@ export function createPageView(o: Options): PageView {
   /* ---------- Ink ---------- */
 
   function addSamples(input: ActiveInput, e: PointerEvent) {
-    const all = e.getCoalescedEvents(); // Every pen sample, not just one per frame.
+    const all = e.getCoalescedEvents?.() ?? []; // Every pen sample, not just one per frame. Missing in older Safari.
     let erased = false;
     for (const sample of all.length ? all : [e]) {
       const [x, y] = position(sample);
       if (input.line) {
-        const pressure = sample.pointerType === "touch" ? 0.5 : sample.pressure;
+        // Only pens measure pressure. Mice and fingers draw at the plain size, whatever the browser reports.
+        const pressure = sample.pointerType === "pen" ? sample.pressure : 0.5;
         const last = input.line.points.at(-1);
         if (last && Math.hypot(x - last[0], y - last[1]) < MIN_POINT_DISTANCE) continue; // Saves space.
         input.line.points.push([+x.toFixed(1), +y.toFixed(1), +pressure.toFixed(2)]);

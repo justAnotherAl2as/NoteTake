@@ -132,6 +132,19 @@ One file per note: `notes/<note id>.json`, with `format`, `id`, `title` and `blo
 - **Drawing boxes** keep their strokes, moved down to where the box was. Strokes become pen strokes.
 - **Pages:** a new page starts whenever the content passes the bottom of a page. Each stroke and text box goes on the page where it starts.
 
+## Single-file notes: `.notetake`
+
+Added in 0.5.0. The web editor keeps nothing, so people download a note as one file, and the Windows app imports it with "Import note…". The file holds exactly what a note folder holds:
+
+```json
+{ "type": "notetake-note", "note": { ...note.json... }, "pages": [ { ...page file... }, ... ] }
+```
+
+- `type` is always `"notetake-note"`. Files without it are refused as "not a NoteTake note file".
+- `note` is the content of `note.json`, including its `format` number, and `pages` are the page files in the order `note.pages` lists them. Both follow every rule in this document: a newer format is refused, unknown fields are kept.
+- Importing gives the note and its pages new ids, so importing the same file twice makes two notes and never replaces one.
+- The file is UTF-8 JSON. Its name is the note's title with characters Windows does not allow removed.
+
 ## App settings: `settings.json`
 
 Added in 0.4.0. Not part of a note, so it has no format number, but the same care applies: fields are only added, never renamed or given a new meaning, and unknown fields are kept when the file is saved.
@@ -145,7 +158,7 @@ Added in 0.4.0. Not part of a note, so it has no format number, but the same car
 | `language` | `"en"`, `"de"` | The app's language. If it is missing or unknown, the Windows language is used if NoteTake has it, else English. |
 | `theme` | `"system"`, `"light"`, `"dark"` | The interface colors. `system` follows the Windows setting. Pages stay white in every theme. |
 
-A missing or damaged file means the defaults are used. It is written the first time a setting changes. Once accounts exist, these settings will follow the account (see `docs/LATER.md`).
+In the web editor the same values are kept in the browser's local storage. A missing or damaged file means the defaults are used. It is written the first time a setting changes. Once accounts exist, these settings will follow the account (see `docs/LATER.md`).
 
 ## Planned, not yet part of the format
 
@@ -159,3 +172,4 @@ A missing or damaged file means the defaults are used. It is written the first t
 | 2 | 0.2.0 | Paper pages, highlighter, text boxes anywhere. Still one file. |
 | 3 | 0.2.1 | One folder per note and one file per page, compact points, pinning. |
 | 3 | 0.2.4 | Added the optional `spans` field to text boxes. |
+| 3 | 0.5.0 | Added single-file `.notetake` notes for downloading and importing. Note folders did not change. |
