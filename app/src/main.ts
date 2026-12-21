@@ -1,5 +1,5 @@
 // Connects the toolbar, the note list, the editor and saving.
-import { IS_WEB, appVersion, invoke, onWindowClose, setWindowTheme } from "./platform.ts";
+import { IS_WEB, appVersion, invoke, onWindowClose, saveNoteFile, setWindowTheme } from "./platform.ts";
 import { setupUpdates } from "./updates.ts";
 import { createColorPicker } from "./color.ts";
 import { inkCursor } from "./cursor.ts";
@@ -200,7 +200,10 @@ function renderList() {
     const open = document.createElement("button");
     open.className = "open";
     open.textContent = nameOf(n);
-    open.addEventListener("click", () => void openNote(n.id));
+    open.addEventListener("click", () => {
+      if (narrow.matches) setSidebar(false);
+      void openNote(n.id);
+    });
     const more = document.createElement("button");
     more.className = "more";
     more.textContent = "⋯";
@@ -235,7 +238,7 @@ function noteMenu(id: string, anchor: Element, e?: MouseEvent) {
     { text: n.pinned ? t.unpin : t.pin, action: () => void setPinned(id, !n.pinned) },
     { text: t.renameMenu, action: () => void renameNote(id) },
     { text: t.duplicate, action: () => void duplicateNote(id) },
-    ...(IS_WEB ? [{ text: t.download, action: () => void downloadNote(id) }] : []),
+    { text: IS_WEB ? t.download : t.exportMenu, action: () => void downloadNote(id) },
     "separator",
     { text: t.deleteMenu, action: () => void deleteNote(id) },
   ], e ? menuPoint(e, anchor) : { x: anchor.getBoundingClientRect().left, y: anchor.getBoundingClientRect().bottom });
@@ -306,9 +309,26 @@ async function deleteNote(id: string) {
   }
 }
 
+/* ---------- Note list: shown or hidden ---------- */
+
+/** Below this width the note list slides over the note instead of sitting next to it (see styles.css). */
+const narrow = matchMedia("(max-width: 900px)");
+function setSidebar(open: boolean) {
+  document.body.classList.toggle("sidebar-closed", !open);
+  get("toggle-sidebar").setAttribute("aria-expanded", String(open));
+}
+setSidebar(!narrow.matches);
+narrow.addEventListener("change", () => setSidebar(!narrow.matches));
+get("toggle-sidebar").addEventListener("click", () => setSidebar(document.body.classList.contains("sidebar-closed")));
+get("scrim").addEventListener("click", () => setSidebar(false));
+addEventListener("keydown", e => {
+  if (e.key === "Escape" && narrow.matches && !document.body.classList.contains("sidebar-closed") && !document.querySelector("dialog[open], .web-menu")) setSidebar(false);
+});
+
 /* ---------- Opening notes ---------- */
 
 function show(note: Note, saved: boolean) {
+  if (narrow.matches) setSidebar(false); // On small screens the list covers the note, so get it out of the way.
   editor.show(note, saved);
   renderList();
   updateControls();
@@ -342,7 +362,7 @@ async function createNote() {
   setStatus(IS_WEB ? t.webStatus : t.newNoteStatus);
 }
 
-/* ---------- Note files: download (web editor) and import (both) ---------- */
+/* ---------- Note files: export or download, and import ---------- */
 
 /** Notes changed since they were last downloaded. The web editor warns before they are lost. */
 const notDownloaded = new Set<string>();
@@ -351,13 +371,9 @@ async function downloadNote(id: string) {
   if (!(await flush())) return;
   try {
     const note = id === editor.note.id ? editor.note : await loadNote(id);
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([toNoteFile(note)], { type: "application/json" }));
-    link.download = noteFileName(note.title, t.untitled);
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    if (!(await saveNoteFile(noteFileName(note.title, t.untitled), t.noteFileType, toNoteFile(note)))) return;
     notDownloaded.delete(id);
-    setStatus(t.downloaded);
+    setStatus(IS_WEB ? t.downloaded : t.exported);
   } catch (error) {
     setStatus(t.couldNotDownload(errorText(error)), true);
   }
@@ -543,8 +559,6 @@ get("paper").addEventListener("change", () => {
 get("undo").addEventListener("click", () => editor.undo());
 get("redo").addEventListener("click", () => editor.redo());
 get("new-note").addEventListener("click", () => void createNote());
-get("delete-note").addEventListener("click", () => void deleteNote(editor.note.id));
-get("download-note").addEventListener("click", () => void downloadNote(editor.note.id));
 get("import-note").addEventListener("click", importNote);
 if (IS_WEB) {
   // Browsers show their own "Leave site?" question. They don't allow custom text.

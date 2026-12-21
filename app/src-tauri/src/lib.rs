@@ -5,6 +5,7 @@ mod update;
 use notes::{NoteFiles, NoteList, Notes, PageFile};
 use std::path::PathBuf;
 use tauri::{Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
 fn list_notes(notes: State<Notes>) -> Result<NoteList, String> {
@@ -62,6 +63,30 @@ fn test_mode() -> bool {
     std::env::var_os("NOTETAKE_TEST").is_some()
 }
 
+/// Asks where to save a note file, then writes it. Returns false if the user cancelled.
+/// Tests set NOTETAKE_EXPORT_DIR (with NOTETAKE_TEST) to skip the dialog.
+#[tauri::command]
+async fn export_note(app: tauri::AppHandle, name: String, kind: String, content: String) -> Result<bool, String> {
+    let test_dir = std::env::var_os("NOTETAKE_EXPORT_DIR").filter(|_| test_mode());
+    let path = match test_dir {
+        Some(dir) => {
+            let file = std::path::Path::new(&name).file_name().ok_or("invalid file name")?;
+            Some(PathBuf::from(dir).join(file))
+        }
+        None => app
+            .dialog()
+            .file()
+            .set_file_name(&name)
+            .add_filter(kind, &["notetake"])
+            .blocking_save_file()
+            .map(|chosen| chosen.into_path().map_err(|e| e.to_string()))
+            .transpose()?,
+    };
+    let Some(path) = path else { return Ok(false) };
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 /// Waits for one click anywhere on the screen and returns the color there, or None if cancelled.
 #[tauri::command]
 async fn pick_screen_color() -> Result<Option<String>, String> {
@@ -88,6 +113,7 @@ pub fn run() {
     }
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(update::Pending::default())
         .setup(|app| {
             // NOTETAKE_DATA_DIR lets tests use their own folder instead of the real notes.
@@ -109,6 +135,7 @@ pub fn run() {
             retire_legacy,
             load_settings,
             save_settings,
+            export_note,
             test_mode,
             pick_screen_color,
             screen_color_at_cursor,

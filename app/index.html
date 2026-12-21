@@ -9,7 +9,7 @@
   </head>
   <!-- Text comes from src/i18n.ts: data-t names the entry. The English here only shows while the app starts. -->
   <body>
-    <aside>
+    <aside id="sidebar">
       <button id="new-note" data-t="newNote">New note</button>
       <button id="import-note" class="quiet" data-t="importNote">Import note…</button>
       <nav id="notes" aria-label="Notes" data-t-label="notes"></nav>
@@ -19,8 +19,10 @@
         <button id="about" data-t="about">About</button>
       </div>
     </aside>
+    <div id="scrim"></div>
     <div id="workspace">
       <header>
+        <button id="toggle-sidebar" class="icon" aria-controls="sidebar" aria-expanded="true" aria-label="Note list" data-t-label="noteList" data-t-title="noteList">☰</button>
         <div class="group" role="group" aria-label="Tools" data-t-label="tools">
           <button data-tool="pen" data-t="pen">Pen</button>
           <button data-tool="highlighter" data-t="highlighter">Highlighter</button>
@@ -55,8 +57,6 @@
           <button id="undo" data-t="undo">Undo</button>
           <button id="redo" data-t="redo">Redo</button>
         </div>
-        <button id="download-note" class="web-only" data-t="downloadNote">Download note</button>
-        <button id="delete-note" data-t="deleteNote">Delete note</button>
         <span id="status" role="status"></span>
       </header>
       <main>

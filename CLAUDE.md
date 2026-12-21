@@ -26,7 +26,7 @@ cd src-tauri && cargo test   # Rust tests
 cd .. && npm run tauri build # installer in src-tauri/target/release/bundle/nsis
 ```
 
-Build releases with `RUSTFLAGS="--remap-path-prefix=<home folder>=home"` so the program does not contain local paths. Tests of the built app must set `NOTETAKE_DATA_DIR` to a test folder, never use the real notes. Only one copy of NoteTake can run at a time, except when `NOTETAKE_DATA_DIR` is set. `NOTETAKE_TEST=1` stores right-click menus on `window.lastMenu` instead of showing them.
+Build releases with `RUSTFLAGS="--remap-path-prefix=<home folder>=home"` so the program does not contain local paths. Tests of the built app must set `NOTETAKE_DATA_DIR` to a test folder, never use the real notes. Only one copy of NoteTake can run at a time, except when `NOTETAKE_DATA_DIR` is set. `NOTETAKE_TEST=1` stores right-click menus on `window.lastMenu` instead of showing them. With it, `NOTETAKE_EXPORT_DIR` makes "Export…" write into that folder instead of opening the "Save as" dialog.
 
 ## Releases
 
@@ -49,7 +49,7 @@ After changing Rust dependencies, regenerate the licence list: `cargo about gene
 
 The same code in `app/src/` is both the Windows app and the web editor (https://justanotheral2as.github.io/WebNoteTake/). Everything that differs lives in `app/src/platform.ts` (Windows) and `app/src/platform.web.ts` (browser); the web build swaps one for the other (`vite.config.ts`). Nothing else may import `@tauri-apps`. `platform.check.ts` makes `tsc` fail if the two files stop matching. Other differences use `IS_WEB`, or the `web-only` / `app-only` classes in the HTML.
 
-The web editor saves no notes: they live in memory until the tab closes. Settings are kept in the browser. People keep notes by downloading `.notetake` files (see `docs/FORMAT.md`).
+The web editor must work on phones and tablets: below 900 px the note list slides over the page, and without a pen one finger draws while two fingers scroll (`page.ts`). The web editor saves no notes: they live in memory until the tab closes. Settings are kept in the browser. People keep notes by downloading `.notetake` files (see `docs/FORMAT.md`).
 
 To publish the web editor, with every release:
 

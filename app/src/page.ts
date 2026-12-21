@@ -67,6 +67,8 @@ interface ActiveInput {
   samples: number;
   delays: number[];
   start: number;
+  touch: boolean;
+  cancel(): void;
 }
 
 // Bits in PointerEvent.buttons: the eraser end of a pen, and a pen's side button.
@@ -78,8 +80,13 @@ let penSeen = false;
 
 export const isDrawing = () => active !== null;
 
-/** The finger scrolling a page, if any. */
-let scrolling: number | null = null;
+/** How soon a second finger must follow the first for both to scroll instead of drawing. */
+const TWO_FINGERS_MS = 300;
+/** Where each finger on a page is, in window pixels. */
+const fingers = new Map<number, { x: number; y: number }>();
+/** The fingers that are scrolling, and the scroll they make. */
+const scrollers = new Set<number>();
+let scroll: { root: HTMLElement; speed: { x: number; y: number }; time: number } | null = null;
 let glideFrame = 0;
 function stopGlide() {
   cancelAnimationFrame(glideFrame);
@@ -230,15 +237,32 @@ export function createPageView(o: Options): PageView {
 
   element.addEventListener("pointerdown", e => {
     stopGlide();
-    if (active || (e.target as Element).closest(".textbox")) return;
+    if ((e.target as Element).closest(".textbox")) return;
+    if (e.pointerType === "touch") {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      // Once a pen was used, fingers only scroll. Without a pen, one finger draws and two fingers scroll.
+      // This is done here and not with CSS touch-action, because on Windows touch-action applies to pens too:
+      // allowing finger scrolling made pen strokes scroll.
+      if (penSeen || scrollers.size) {
+        e.preventDefault();
+        return startScroll(e);
+      }
+      if (active?.touch) {
+        e.preventDefault();
+        // A second finger soon after the first means the first one was the start of scrolling, not drawing.
+        if (performance.now() - active.start > TWO_FINGERS_MS) return;
+        const first = active.pointer;
+        active.cancel();
+        scrollers.add(first);
+        return startScroll(e);
+      }
+    }
+    if (active) return;
     o.onTextFocus(null);
     if (e.pointerType === "pen" && !penSeen) {
       penSeen = true;
       document.body.classList.add("pen-used");
     }
-    // Once a pen was used, fingers scroll instead of drawing. This is done here and not with CSS touch-action,
-    // because on Windows touch-action applies to pens too: allowing finger scrolling made pen strokes scroll.
-    if (e.pointerType === "touch" && penSeen) return fingerScroll(e);
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.preventDefault();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -256,6 +280,14 @@ export function createPageView(o: Options): PageView {
       samples: 0,
       delays: [],
       start: performance.now(),
+      touch: e.pointerType === "touch",
+      cancel() {
+        // Takes back a stroke or erasing that was only the start of a two-finger scroll.
+        active = null;
+        if (this.line?.tool === "highlighter") endLive();
+        page.strokes = this.before;
+        redraw();
+      },
     };
     addSamples(active, e);
   });
@@ -284,35 +316,38 @@ export function createPageView(o: Options): PageView {
     const after = input.line ? [...input.before, input.line] : page.strokes;
     if (after !== input.before) o.commitStrokes(input.before, after);
   }
-  /** Scrolls the note while one finger moves. A quick swipe keeps scrolling for a moment. */
-  function fingerScroll(e: PointerEvent) {
-    if (scrolling !== null) return; // Only the first finger scrolls.
-    e.preventDefault();
-    stopGlide();
-    scrolling = e.pointerId;
+  /** Lets a finger take part in scrolling. Its moves are handled by the listeners below. */
+  function startScroll(e: PointerEvent) {
     element.setPointerCapture(e.pointerId);
-    const root = o.scrollRoot;
-    let last = { x: e.clientX, y: e.clientY, time: e.timeStamp };
-    let speed = { x: 0, y: 0 }; // Pixels per millisecond.
-    const move = (m: PointerEvent) => {
-      if (m.pointerId !== scrolling) return;
-      const dx = last.x - m.clientX, dy = last.y - m.clientY, dt = Math.max(1, m.timeStamp - last.time);
-      root.scrollBy(dx, dy);
-      speed = { x: 0.8 * (dx / dt) + 0.2 * speed.x, y: 0.8 * (dy / dt) + 0.2 * speed.y };
-      last = { x: m.clientX, y: m.clientY, time: m.timeStamp };
-    };
-    const end = (m: PointerEvent) => {
-      if (m.pointerId !== scrolling) return;
-      scrolling = null;
-      element.removeEventListener("pointermove", move);
-      element.removeEventListener("pointerup", end);
-      element.removeEventListener("pointercancel", end);
-      if (m.type === "pointerup" && m.timeStamp - last.time < 50) glide(root, speed);
-    };
-    element.addEventListener("pointermove", move);
-    element.addEventListener("pointerup", end);
-    element.addEventListener("pointercancel", end);
+    if (!scroll) {
+      stopGlide();
+      scroll = { root: o.scrollRoot, speed: { x: 0, y: 0 }, time: e.timeStamp };
+    }
+    scrollers.add(e.pointerId);
   }
+
+  // Fingers: positions are tracked for every touch, so a finger that started drawing can switch to scrolling.
+  element.addEventListener("pointermove", e => {
+    const before = fingers.get(e.pointerId);
+    if (!before) return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!scrollers.has(e.pointerId) || !scroll) return;
+    // The note follows the middle point of the fingers, so each finger moves it by its share.
+    const share = scrollers.size, dt = Math.max(1, e.timeStamp - scroll.time);
+    const dx = (before.x - e.clientX) / share, dy = (before.y - e.clientY) / share;
+    scroll.root.scrollBy(dx, dy);
+    scroll.speed = { x: 0.8 * (dx / dt) + 0.2 * scroll.speed.x, y: 0.8 * (dy / dt) + 0.2 * scroll.speed.y };
+    scroll.time = e.timeStamp;
+  });
+  const fingerUp = (e: PointerEvent) => {
+    fingers.delete(e.pointerId);
+    if (!scrollers.delete(e.pointerId) || scrollers.size || !scroll) return;
+    // A quick swipe keeps scrolling for a moment.
+    if (e.type === "pointerup" && e.timeStamp - scroll.time < 50) glide(scroll.root, scroll.speed);
+    scroll = null;
+  };
+  element.addEventListener("pointerup", fingerUp);
+  element.addEventListener("pointercancel", fingerUp);
 
   element.addEventListener("pointerup", finish);
   element.addEventListener("pointercancel", finish);

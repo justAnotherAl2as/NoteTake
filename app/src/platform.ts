@@ -25,6 +25,13 @@ export function onWindowClose(handler: (cancel: () => void) => Promise<void>): v
   void getCurrentWindow().onCloseRequested(event => handler(() => event.preventDefault()));
 }
 
+/**
+ * Saves a note file where the user chooses, with the Windows "Save as" dialog.
+ * kind names the file type in the dialog. Resolves false if the user cancelled.
+ */
+export const saveNoteFile = (name: string, kind: string, content: string) =>
+  tauriInvoke<boolean>("export_note", { name, kind, content });
+
 /** Picking a color from anywhere on the screen. */
 export const canPickFromScreen: boolean = true;
 

@@ -7,7 +7,7 @@ A note-taking app for students, with typing and drawing. It works fully offline.
 
 **Status:** early demo. The Windows app has GoodNotes-style paper pages with a pen, highlighter, eraser, text boxes and a color picker, and saves notes on the device. The server and syncing do not exist yet.
 
-**Try it in the browser:** https://justanotheral2as.github.io/WebNoteTake/. The web editor saves nothing; download a note to keep it, and import it into the Windows app with **Import note…**.
+**Try it in the browser:** https://justanotheral2as.github.io/WebNoteTake/. It works on phones and tablets too. The web editor saves nothing: download a note (**⋯ → Download** in the note list) to keep it, and open it in the Windows app with **Import note…**.
 
 ## Installing
 

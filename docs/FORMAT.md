@@ -134,7 +134,7 @@ One file per note: `notes/<note id>.json`, with `format`, `id`, `title` and `blo
 
 ## Single-file notes: `.notetake`
 
-Added in 0.5.0. The web editor keeps nothing, so people download a note as one file, and the Windows app imports it with "Import note…". The file holds exactly what a note folder holds:
+Added in 0.5.0. The web editor keeps nothing, so people download a note as one file, and the Windows app imports it with "Import note…". Since 0.6.0 the Windows app also exports notes as these files (**⋯ → Export…**). The file holds exactly what a note folder holds:
 
 ```json
 { "type": "notetake-note", "note": { ...note.json... }, "pages": [ { ...page file... }, ... ] }

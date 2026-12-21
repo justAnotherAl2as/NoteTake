@@ -13,7 +13,7 @@
 [hidden] { display: none !important; }
 /* Parts only the Windows app or only the web editor has. main.ts sets data-platform. */
 :root:not([data-platform="web"]) .web-only, :root[data-platform="web"] .app-only { display: none !important; }
-body { margin: 0; height: 100vh; display: flex; background: var(--bg); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+body { margin: 0; height: 100vh; height: 100dvh; touch-action: manipulation; display: flex; background: var(--bg); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
 button, input, select { font: inherit; color: inherit; }
 button, select { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
 button:hover:not(:disabled), select:hover { border-color: var(--accent); }
@@ -32,6 +32,10 @@ nav h2 { margin: 8px 0 2px; padding: 0 10px; color: var(--muted); font-size: 12p
 .note-item .open { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-item .more { flex: none; padding: 2px 6px; color: var(--muted); opacity: 0; }
 .note-item:is(:hover, :focus-within, [aria-current]) .more { opacity: 1; }
+@media (hover: none) { .note-item .more { opacity: 1; } } /* Touch screens can't hover to find it. */
+body.sidebar-closed aside { display: none; }
+#scrim { display: none; }
+header .icon { padding: 3px 9px; font-size: 16px; line-height: 1.2; }
 aside .bottom { margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
 aside .bottom :is(button, a), aside button.quiet { border: 1px solid transparent; background: transparent; color: var(--muted); text-align: left; }
 aside .bottom a { padding: 3px 10px; border-radius: 6px; text-decoration: none; }
@@ -76,6 +80,7 @@ header { position: sticky; top: 0; z-index: 3; background: var(--panel); border-
 main { max-width: 900px; margin: 0 auto; padding: 24px 16px; }
 #title { width: 100%; border: 0; background: transparent; padding: 0; margin-bottom: 16px; font-size: 28px; font-weight: 600; outline: 0; }
 #pages { display: flex; flex-direction: column; gap: 8px; }
+.page { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .page { --scale: 1; position: relative; width: 100%; aspect-ratio: 1000 / 1414; background: #fff; box-shadow: 0 1px 4px var(--shadow); touch-action: none; cursor: var(--ink-cursor, crosshair); }
 .page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .page canvas.live { pointer-events: none; mix-blend-mode: multiply; }
@@ -123,3 +128,18 @@ dialog h2 { margin: 0; }
 #settings-box .hint.error { color: var(--danger); }
 #settings-box .hint:empty { display: none; }
 .link { user-select: all; overflow-wrap: anywhere; }
+
+/* Phones, small tablets and narrow windows: the note list slides over the page, and the toolbar is one row
+   that scrolls sideways. main.ts closes the list on narrow screens at start and after a note is picked. */
+@media (max-width: 900px) {
+  aside { position: fixed; z-index: 6; inset: 0 auto 0 0; width: min(280px, 85vw); box-shadow: 0 0 24px var(--shadow); }
+  #scrim { display: block; position: fixed; inset: 0; z-index: 5; background: var(--backdrop); }
+  body.sidebar-closed #scrim { display: none; }
+  header { flex-wrap: nowrap; overflow-x: auto; padding: 6px 8px; gap: 10px; scrollbar-width: thin; }
+  header > * { flex: none; }
+  #status { position: fixed; z-index: 4; left: 50%; bottom: 10px; transform: translateX(-50%); max-width: calc(100vw - 24px); margin: 0; padding: 2px 10px; border-radius: 12px; background: var(--panel); box-shadow: 0 1px 6px var(--shadow); font-size: 12px; text-align: center; pointer-events: none; }
+  #status:empty { display: none; }
+  main { padding: 12px 8px 40px; }
+  #title { font-size: 22px; margin-bottom: 10px; }
+  footer { display: none; }
+}

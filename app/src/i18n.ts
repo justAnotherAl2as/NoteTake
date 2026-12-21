@@ -49,7 +49,6 @@ const en = {
   grid: "Grid",
   undo: "Undo",
   redo: "Redo",
-  deleteNote: "Delete note",
   noteTitle: "Note title",
 
   // Saving and status
@@ -142,12 +141,15 @@ const en = {
 
   // Note files and the web editor
   importNote: "Import note…",
-  downloadNote: "Download note",
   download: "Download",
   downloaded: "Downloaded",
+  exportMenu: "Export…",
+  exported: "Exported",
+  noteFileType: "NoteTake note",
+  noteList: "Note list",
   imported: (name: string) => `Imported "${name}"`,
   couldNotImport: (why: string) => `Could not import: ${why}`,
-  couldNotDownload: (why: string) => `Could not download: ${why}`,
+  couldNotDownload: (why: string) => `Could not save the file: ${why}`,
   notANoteFile: "This is not a NoteTake note file.",
   webStatus: "Not saved. Download the note to keep it.",
   deleteMessageWeb: "It is gone for good, unless you downloaded it.",
@@ -201,7 +203,6 @@ const de: Strings = {
   grid: "Kariert",
   undo: "Rückgängig",
   redo: "Wiederholen",
-  deleteNote: "Notiz löschen",
   noteTitle: "Titel der Notiz",
 
   saving: "Wird gespeichert...",
@@ -286,12 +287,15 @@ const de: Strings = {
   settingsNote: "Die Einstellungen werden auf diesem Gerät gespeichert.",
 
   importNote: "Notiz importieren…",
-  downloadNote: "Notiz herunterladen",
   download: "Herunterladen",
   downloaded: "Heruntergeladen",
+  exportMenu: "Exportieren…",
+  exported: "Exportiert",
+  noteFileType: "NoteTake-Notiz",
+  noteList: "Notizliste",
   imported: name => `„${name}“ importiert`,
   couldNotImport: why => `Import nicht möglich: ${why}`,
-  couldNotDownload: why => `Herunterladen nicht möglich: ${why}`,
+  couldNotDownload: why => `Die Datei konnte nicht gespeichert werden: ${why}`,
   notANoteFile: "Das ist keine NoteTake-Notizdatei.",
   webStatus: "Nicht gespeichert. Lade die Notiz herunter, um sie zu behalten.",
   deleteMessageWeb: "Sie ist dann endgültig weg, außer du hast sie heruntergeladen.",

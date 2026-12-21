@@ -77,6 +77,16 @@ export function setWindowTheme(_theme: "light" | "dark" | null): void {}
 /** Browsers don't allow waiting before a tab closes. main.ts warns about unsaved notes with beforeunload. */
 export function onWindowClose(_handler: (cancel: () => void) => Promise<void>): void {}
 
+/** Downloads a note file. Browsers decide where it goes, so this always resolves true. */
+export async function saveNoteFile(name: string, _kind: string, content: string): Promise<boolean> {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([content], { type: "application/json" }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  return true;
+}
+
 /** Chrome and Edge can pick a color from the screen. Firefox and Safari can't yet. */
 export const canPickFromScreen = "EyeDropper" in window;
 
