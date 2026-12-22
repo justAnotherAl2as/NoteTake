@@ -70,7 +70,7 @@ A page is **1000 units wide and 1414 units tall** (A4 proportions). Position 0, 
 
 | Field | Type | Meaning |
 | :--- | :--- | :--- |
-| `id` | string | Unique within the note. Used later to merge edits from different devices. |
+| `id` | string | Unique within the note. |
 | `tool` | string | `"pen"` or `"highlighter"`. |
 | `color` | string | `#rrggbb`. Written in lowercase, read in either case. |
 | `size` | number | 0.1 to 100. Pen line width is `size × (0.35 + 1.3 × pressure)`. Highlighter width is `size × 5`, drawn with the multiply blend mode. |
@@ -162,7 +162,7 @@ In the web editor the same values are kept in the browser's local storage. A mis
 
 ## Planned, not yet part of the format
 
-- **Syncing and version history** will be added as new files next to the pages, such as a `history/` folder, under rule 1. The page format above does not change for it.
+- **Syncing** will not change the format of notes. Notes of an account will live in `accounts/<account id>/notes/`, with a `sync.json` next to that folder. The server keeps the version history. See `docs/BACKEND.md`.
 
 ## Format history
 
