@@ -81,6 +81,7 @@ interface Tap {
   pointer: number;
   x: number;
   y: number;
+  start: number;
   add(): void;
 }
 
@@ -90,13 +91,17 @@ const PEN_SIDE_BUTTON = 2;
 
 let active: ActiveInput | null = null;
 let tap: Tap | null = null;
+/** A text box being moved by its handle. */
+let dragging: { page: Page; finish(): void } | null = null;
 let penSeen = false;
 
-export const isDrawing = () => active !== null;
-/** Ends the stroke being drawn, if there is one, and keeps it. */
+/** Whether a stroke is being drawn or a text box is being moved. */
+export const isDrawing = () => active !== null || dragging !== null;
+/** Ends that stroke or move, if there is one, and keeps it. */
 export function finishDrawing(): void {
   tap = null;
   active?.finish();
+  dragging?.finish();
 }
 const blurActive = () => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -106,6 +111,8 @@ const blurActive = () => {
 const TWO_FINGERS_MS = 300;
 /** How far a finger may move, in window pixels, and still count as a tap. */
 const TAP_DISTANCE = 10;
+/** Holding a finger longer than this is a long press, which opens the menu. */
+const LONG_PRESS_MS = 500;
 /** Where each finger on a page is, in window pixels. */
 const fingers = new Map<number, { x: number; y: number }>();
 /** The fingers that are scrolling, and the scroll they make. */
@@ -142,9 +149,9 @@ addEventListener("pointerover", e => { if (e.pointerType === "pen") sawPen(); },
 /** Listens on the window, so a finger or pen is never missed when its page moved or went away meanwhile. */
 function released(e: PointerEvent) {
   if (tap?.pointer === e.pointerId) {
-    const { add } = tap;
+    const { add, start } = tap;
     tap = null;
-    if (e.type === "pointerup") add();
+    if (e.type === "pointerup" && performance.now() - start < LONG_PRESS_MS) add();
   }
   fingers.delete(e.pointerId);
   if (scrollers.delete(e.pointerId) && !scrollers.size && scroll) {
@@ -197,8 +204,6 @@ export function createPageView(o: Options): PageView {
   /** Per text box: the color for the next letters typed, and the selection when it last lost focus. */
   const typing = new Map<string, { color: string; at: number }>();
   const lastSelection = new Map<string, [number, number]>();
-  /** The colors each text had while it was typed, because the field's own undo only brings back the letters. */
-  const typed = new Map<string, TextBox["spans"]>();
   const TYPED_MAX = 200;
 
   /** What the canvas and the text box elements show, so finishing a stroke doesn't draw the whole page again. */
@@ -258,6 +263,7 @@ export function createPageView(o: Options): PageView {
   }
   const resize = new ResizeObserver(fit);
   resize.observe(element);
+  canvas.addEventListener("contextrestored", redraw); // The graphics driver restarted and the drawing is gone.
   addEventListener("resize", fit); // Zooming or another screen can change the pixels, but not the page's size.
   const nearScreen = new IntersectionObserver(entries => {
     visible = entries[entries.length - 1].isIntersecting;
@@ -334,7 +340,7 @@ export function createPageView(o: Options): PageView {
         e.preventDefault();
         element.setPointerCapture(e.pointerId);
         const at = position(e);
-        tap = { page, pointer: e.pointerId, x: e.clientX, y: e.clientY, add: () => startText(at) };
+        tap = { page, pointer: e.pointerId, x: e.clientX, y: e.clientY, start: performance.now(), add: () => startText(at) };
         return;
       }
     }
@@ -497,10 +503,11 @@ export function createPageView(o: Options): PageView {
     box.append(handle, remove, shown, area);
     translatePage(box);
 
+    /** The colors each text had while it was typed, because the field's own undo only brings back the letters. */
+    const typed = new Map<string, TextBox["spans"]>();
     area.addEventListener("focus", () => {
       const isNew = newBox === id;
       newBox = null;
-      typed.clear();
       editing = { id, before: isNew ? page.texts.filter(t => t.id !== id) : copyOne(page.texts, id) };
       // Typing changes the box in place, so give it a fresh copy. Undo steps keep the old one unchanged.
       page.texts = copyOne(page.texts, id);
@@ -552,7 +559,8 @@ export function createPageView(o: Options): PageView {
     handle.addEventListener("pointerdown", e => {
       e.preventDefault();
       e.stopPropagation();
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); // Finish typing first.
+      dragging?.finish();
+      blurActive(); // Finish typing first.
       const text = find(id);
       if (!text) return;
       handle.setPointerCapture(e.pointerId);
@@ -569,12 +577,14 @@ export function createPageView(o: Options): PageView {
         place(box, current);
       };
       const end = () => {
+        dragging = null;
         handle.removeEventListener("pointermove", move);
         handle.removeEventListener("pointerup", end);
         handle.removeEventListener("pointercancel", end);
         const after = copyOne(page.texts, id);
         if (!same(after, before)) o.commitTexts(before, after);
       };
+      dragging = { page, finish: end };
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", end);
       handle.addEventListener("pointercancel", end);
@@ -709,6 +719,7 @@ export function createPageView(o: Options): PageView {
       removeEventListener("resize", fit);
       if (active?.page === page) active = null; // Never block drawing on the next note.
       if (tap?.page === page) tap = null;
+      if (dragging?.page === page) dragging = null;
     },
   };
 }

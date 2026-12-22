@@ -55,3 +55,15 @@ test("a failed save is tried again without another edit", async () => {
   assert.equal(queue.unsaved, false);
   assert.equal(state.errors, 1);
 });
+
+test("a retry that fails is tried again, and includes newer edits", async () => {
+  const { state, queue, type } = setup();
+  state.full = true;
+  type("a");
+  await wait(80);
+  assert.ok(state.errors >= 2);
+  type("b");
+  state.full = false;
+  await wait(80);
+  assert.equal(state.disk, "ab");
+});

@@ -98,9 +98,8 @@ export class Editor {
   }
   saveFailed(changes: Changes): void {
     if (changes.note !== this.note) return;
-    for (const p of changes.pages) this.dirty.add(p.id);
-    // Files of pages the note no longer lists may be gone. If undo brings such a page back, write it again.
-    this.onDisk = new Set(changes.pageIds.filter(id => this.onDisk.has(id)));
+    // It is unknown which files are there now, so the next try writes every page from memory.
+    this.onDisk.clear();
   }
 
   /* ---------- Text style from the toolbar ---------- */

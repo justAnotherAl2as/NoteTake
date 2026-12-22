@@ -40,7 +40,7 @@ export class SaveQueue<C> {
   }
 
   private run(task: () => Promise<unknown>): Promise<unknown> {
-    this.running = this.running.then(task);
+    this.running = this.running.catch(() => {}).then(task); // One bug must not stop all later saves.
     return this.running;
   }
   private async saveOnce(): Promise<boolean> {

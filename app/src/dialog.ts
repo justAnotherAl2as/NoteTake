@@ -1,6 +1,8 @@
 // In-app confirmation and text dialogs, used instead of the browser's confirm() and prompt().
 import { t } from "./i18n.ts";
 
+const UNEXPECTED_WAIT_MS = 1000;
+
 interface Options {
   title: string;
   message?: string;
@@ -64,6 +66,9 @@ function open(o: Options): Promise<string | null> {
     else if (o.unexpected) {
       dialog.tabIndex = -1;
       dialog.focus();
+      // The same for a pen or mouse that is just about to touch this spot.
+      confirm.disabled = cancel.disabled = true;
+      setTimeout(() => { confirm.disabled = cancel.disabled = false; }, UNEXPECTED_WAIT_MS);
     }
     else (o.danger ? cancel : confirm).focus();
   });
