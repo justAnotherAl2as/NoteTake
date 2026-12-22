@@ -8,6 +8,8 @@ interface Options {
   cancel?: string;
   /** For actions that remove something. Shows a red button and focuses Cancel first. */
   danger?: boolean;
+  /** For questions that come up by themselves. No button is focused, so keys typed at that moment answer nothing. */
+  unexpected?: boolean;
   /** Shows a text field with this starting value. */
   value?: string;
   label?: string;
@@ -59,6 +61,10 @@ function open(o: Options): Promise<string | null> {
     });
     dialog.showModal();
     if (input) input.select();
+    else if (o.unexpected) {
+      dialog.tabIndex = -1;
+      dialog.focus();
+    }
     else (o.danger ? cancel : confirm).focus();
   });
 }

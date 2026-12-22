@@ -39,8 +39,8 @@ test("text boxes always fit on the page", () => {
 test("the eraser hits a stroke between its points, but not far away", () => {
   const stroke = newStroke("pen", "#000000", 2);
   stroke.points.push([0, 0, 0.5], [100, 0, 0.5]);
-  assert.ok(touches(stroke, 50, 5));
-  assert.equal(touches(stroke, 50, 40), false);
+  assert.ok(touches(stroke, [50, 5], [50, 5]));
+  assert.equal(touches(stroke, [50, 40], [50, 40]), false);
 });
 
 test("colors convert both ways", () => {

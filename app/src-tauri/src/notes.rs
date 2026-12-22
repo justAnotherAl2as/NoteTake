@@ -55,6 +55,14 @@ struct Meta {
     pages: Vec<String>,
 }
 
+/// The format number alone. Everything else in a newer format may look different.
+fn format_of(meta: &str) -> u64 {
+    serde_json::from_str::<serde_json::Value>(meta).ok().and_then(|v| v.get("format")?.as_u64()).unwrap_or(0)
+}
+fn is_newer(meta: &str) -> bool {
+    format_of(meta) > u64::from(FORMAT)
+}
+
 /// The parts of a 0.2.0 note file that the list needs. Its pages are full objects, not ids.
 #[derive(Deserialize)]
 struct LegacyHeader {
@@ -86,6 +94,9 @@ impl Notes {
                 if check_id(&name).is_err() {
                     continue;
                 }
+                if is_empty_note(&path) {
+                    continue; // The very first save was interrupted before anything was written.
+                }
                 self.folder_summary(&path)
             } else if path.extension().is_some_and(|e| e == "json") {
                 legacy_summary(&path)
@@ -105,6 +116,9 @@ impl Notes {
     pub fn load(&self, id: &str) -> Result<NoteFiles> {
         let folder = self.folder(id)?;
         let meta = fs::read_to_string(folder.join(META))?;
+        if is_newer(&meta) {
+            return Ok(NoteFiles { meta, pages: vec![] }); // The app sees the number and says why it can't open it.
+        }
         let parsed: Meta = serde_json::from_str(&meta)?;
         let pages = parsed
             .pages
@@ -157,7 +171,7 @@ impl Notes {
             return Err(invalid("this note uses a different format version"));
         }
         if let Ok(existing) = fs::read_to_string(self.folder(id)?.join(META))
-            && serde_json::from_str::<Meta>(&existing).is_ok_and(|m| m.format > FORMAT)
+            && is_newer(&existing)
         {
             return Err(invalid("this note was made by a newer version of NoteTake"));
         }
@@ -170,13 +184,19 @@ impl Notes {
             }
             write_atomic(&page_folder.join(page_file(&page.id)?), &page.content)?;
         }
+        for page in &parsed.pages {
+            if !page_folder.join(page_file(page)?).is_file() {
+                return Err(invalid("a page of the note is missing"));
+            }
+        }
         write_atomic(&folder.join(META), meta)?;
-        for entry in fs::read_dir(&page_folder)? {
-            let path = entry?.path();
+        // The note is saved now. A file that can't be removed is ignored by readers and tried again next time.
+        for entry in fs::read_dir(&page_folder).into_iter().flatten().flatten() {
+            let path = entry.path();
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             let listed = path.extension().is_some_and(|e| e == "json") && parsed.pages.iter().any(|p| *p == stem);
             if !listed {
-                fs::remove_file(&path)?;
+                let _ = fs::remove_file(&path);
             }
         }
         Ok(())
@@ -205,7 +225,11 @@ impl Notes {
     }
 
     fn folder_summary(&self, folder: &Path) -> Result<Summary> {
-        let meta: Meta = serde_json::from_str(&fs::read_to_string(folder.join(META))?)?;
+        let text = fs::read_to_string(folder.join(META))?;
+        if is_newer(&text) {
+            return newer_summary(folder, &text);
+        }
+        let meta: Meta = serde_json::from_str(&text)?;
         if folder.file_name() != Some(meta.id.as_ref()) {
             return Err(Error::new(ErrorKind::InvalidData, "folder name does not match the note"));
         }
@@ -218,6 +242,26 @@ impl Notes {
         }
         Ok(Summary { id: meta.id, title: meta.title, pinned: meta.pinned, modified, legacy: false })
     }
+}
+
+/// Notes of a newer format are listed, so they can be moved to the trash. Opening one says it is newer.
+fn newer_summary(folder: &Path, meta: &str) -> Result<Summary> {
+    let meta: serde_json::Value = serde_json::from_str(meta)?;
+    let id = folder.file_name().unwrap_or_default().to_string_lossy().to_string();
+    Ok(Summary {
+        title: meta["title"].as_str().unwrap_or(&id).to_string(),
+        pinned: meta["pinned"].as_bool().unwrap_or(false),
+        modified: modified_ms(&folder.join(META))?,
+        legacy: false,
+        id,
+    })
+}
+
+/// No note file and no page: nothing to open and nothing to rescue.
+fn is_empty_note(folder: &Path) -> bool {
+    let has_page = fs::read_dir(folder.join(PAGES))
+        .is_ok_and(|pages| pages.flatten().any(|p| p.path().extension().is_some_and(|e| e == "json")));
+    !has_page && matches!(folder.join(META).try_exists(), Ok(false))
 }
 
 fn legacy_summary(path: &Path) -> Result<Summary> {
@@ -243,6 +287,20 @@ fn check_id(id: &str) -> Result<&str> {
 
 fn page_file(id: &str) -> Result<String> {
     Ok(format!("{}.json", check_id(id)?))
+}
+
+/// Writes a file the user chose. If writing fails, a file that was there before stays as it was.
+pub fn write_export(path: &Path, content: &str) -> Result<()> {
+    let mut name = path.file_name().ok_or_else(|| invalid("invalid file name"))?.to_os_string();
+    name.push(".tmp");
+    let temporary = path.with_file_name(name);
+    let written = fs::write(&temporary, content)
+        .and_then(|()| File::options().write(true).open(&temporary)?.sync_all())
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
 }
 
 /// Writes to a temporary file first, so a crash cannot leave half a file behind.
@@ -324,6 +382,56 @@ mod tests {
         fs::write(store.notes.join(NOTE).join(META), &future).unwrap();
         assert!(store.save(NOTE, &meta("x", &[]), &[]).is_err(), "must not overwrite a newer note");
         assert_eq!(fs::read_to_string(store.notes.join(NOTE).join(META)).unwrap(), future);
+    }
+
+    #[test]
+    fn newer_notes_are_listed_and_can_be_trashed() {
+        let store = store("newer");
+        let future = format!(r#"{{"format":4,"id":"{NOTE}","title":"Future","pages":[{{"id":"p"}}]}}"#);
+        fs::create_dir_all(store.notes.join(NOTE)).unwrap();
+        fs::write(store.notes.join(NOTE).join(META), &future).unwrap();
+        let list = store.list().unwrap();
+        assert_eq!((list.notes[0].title.as_str(), list.unreadable.len()), ("Future", 0));
+        assert_eq!(store.load(NOTE).unwrap().meta, future);
+        assert!(store.save(NOTE, &meta("x", &[]), &[]).is_err());
+        store.trash(NOTE).unwrap();
+        assert_eq!(fs::read_to_string(store.trash.join(NOTE).join(META)).unwrap(), future);
+    }
+
+    #[test]
+    fn never_lists_a_page_that_is_not_on_disk() {
+        let store = store("missing");
+        assert!(store.save(NOTE, &meta("x", &[PAGE_A, PAGE_B]), &[page(PAGE_A, "a")]).is_err());
+        assert!(!store.exists(NOTE).unwrap());
+    }
+
+    #[test]
+    fn a_failed_cleanup_does_not_fail_the_save() {
+        let store = store("locked");
+        store.save(NOTE, &meta("x", &[PAGE_A]), &[page(PAGE_A, "a")]).unwrap();
+        // A folder can't be removed as a file, which stands in for a file another program has locked.
+        fs::create_dir(store.notes.join(NOTE).join(PAGES).join("stuck")).unwrap();
+        store.save(NOTE, &meta("y", &[PAGE_A]), &[]).unwrap();
+        assert_eq!(store.load(NOTE).unwrap().pages, ["a"]);
+    }
+
+    #[test]
+    fn only_empty_leftovers_are_hidden() {
+        let store = store("leftovers");
+        fs::create_dir_all(store.notes.join(NOTE).join(PAGES)).unwrap();
+        assert!(store.list().unwrap().unreadable.is_empty());
+        fs::write(store.notes.join(NOTE).join(PAGES).join(format!("{PAGE_A}.json")), "{}").unwrap();
+        assert_eq!(store.list().unwrap().unreadable, [NOTE], "a page without its note must be reported");
+    }
+
+    #[test]
+    fn exports_replace_whole_files() {
+        let store = store("export");
+        let file = store.notes.join("My note.notetake");
+        write_export(&file, "one").unwrap();
+        write_export(&file, "two").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+        assert_eq!(fs::read_dir(&store.notes).unwrap().count(), 1, "no temporary file is left");
     }
 
     /// The sample notes in app/tests/fixtures must always be listed and readable.

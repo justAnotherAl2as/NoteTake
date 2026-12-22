@@ -1,5 +1,6 @@
 // The web editor's version of platform.ts. Notes live in memory only and are gone when the tab closes; people
 // keep a note by downloading it. Settings (language, theme) are kept in the browser.
+import { readStore, writeStore } from "./browserStore.ts";
 import type { MenuEntry } from "./menu.ts";
 
 export const IS_WEB: boolean = true;
@@ -50,8 +51,8 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
   trash_note: ({ id }) => { notes.delete(id as string); },
   load_legacy: () => { throw missing(); },
   retire_legacy: () => {},
-  load_settings: () => localStorage.getItem(SETTINGS_KEY),
-  save_settings: ({ content }) => { localStorage.setItem(SETTINGS_KEY, content as string); },
+  load_settings: () => readStore(SETTINGS_KEY),
+  save_settings: ({ content }) => { writeStore(SETTINGS_KEY, content as string); },
   test_mode: () => false,
   screen_color_at_cursor: () => null,
   pick_screen_color: async () => {
@@ -100,7 +101,11 @@ addEventListener("contextmenu", e => { mouse = { x: e.clientX, y: e.clientY }; }
 export function popupMenu(entries: MenuEntry[], at?: { x: number; y: number }): Promise<void> {
   return new Promise(resolve => {
     const opened: HTMLElement[] = [];
+    const focusedBefore = document.activeElement;
     const closeAll = () => {
+      // Back to the button that opened the menu, for people who use the keyboard.
+      const back = opened.some(menu => menu.contains(document.activeElement)) && focusedBefore instanceof HTMLButtonElement;
+      if (back) focusedBefore.focus();
       for (const menu of opened) menu.remove();
       removeEventListener("pointerdown", outside, true);
       removeEventListener("keydown", keys, true);

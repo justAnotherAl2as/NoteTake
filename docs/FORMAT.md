@@ -93,7 +93,7 @@ The app skips pen samples closer than 0.3 units to the previous point, but reade
 | `id` | string | Unique within the note. |
 | `x`, `y` | number | Top-left corner. `x` from 0 to 1000, `y` from 0 to 1414. |
 | `width` | number | 1 to 1000. Text wraps at this width. The height follows the text. |
-| `text` | string | Plain text. Line breaks are `\n`. |
+| `text` | string | Plain text. Line breaks are `\n`. Boxes without any text are not saved. |
 | `color` | string | `#rrggbb`. |
 | `size` | number | Font size in page units, 1 to 200. The line height is 1.35 × size. |
 | `spans` | array | Optional (since 0.2.4). Parts of the text in other colors. Left out when all text is `color`. |
@@ -142,7 +142,7 @@ Added in 0.5.0. The web editor keeps nothing, so people download a note as one f
 
 - `type` is always `"notetake-note"`. Files without it are refused as "not a NoteTake note file".
 - `note` is the content of `note.json`, including its `format` number, and `pages` are the page files in the order `note.pages` lists them. Both follow every rule in this document: a newer format is refused, unknown fields are kept.
-- Importing gives the note and its pages new ids, so importing the same file twice makes two notes and never replaces one.
+- Importing gives the note, its pages, strokes and text boxes new ids, so importing the same file twice makes two notes and never replaces one.
 - The file is UTF-8 JSON. Its name is the note's title with characters Windows does not allow removed.
 
 ## App settings: `settings.json`

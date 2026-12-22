@@ -5,7 +5,7 @@ import { History } from "./history.ts";
 import { showMenu, type MenuEntry } from "./menu.ts";
 import { newPage, type Note, type Page, type Paper } from "./note.ts";
 import {
-  createPageView, isDrawing, type MenuPoint, type PageView, type PenReport, type Settings, type TextStyle,
+  createPageView, finishDrawing, isDrawing, type MenuPoint, type PageView, type PenReport, type Settings, type TextStyle,
 } from "./page.ts";
 
 interface Options {
@@ -33,6 +33,8 @@ const isEmpty = (page: Page) => !page.strokes.length && !page.texts.length;
 
 export class Editor {
   note: Note;
+  /** While true, nothing can be edited. */
+  locked = false;
   private history = new History();
   private views = new Map<string, PageView>();
   private options: Options;
@@ -57,7 +59,17 @@ export class Editor {
   get canUndo() { return this.history.canUndo; }
   get canRedo() { return this.history.canRedo; }
 
-  /** Shows a note. Pass saved = true if it was loaded from disk. */
+  /** Ends a stroke, typing and a color preview, so they become part of the note. */
+  finishInput(): void {
+    finishDrawing();
+    const focused = document.activeElement;
+    if (focused === this.options.title || this.options.pages.contains(focused)) blurActive();
+    this.styleText({}, "end");
+  }
+  /** Whether a stroke is being drawn right now. */
+  get hasOpenInput(): boolean { return isDrawing(); }
+
+  /** Shows a note. Edits to the old one that were not saved are lost, so save first. Pass saved = true if it was loaded from disk. */
   show(note: Note, saved: boolean): void {
     blurActive();
     for (const view of this.views.values()) view.destroy();
@@ -85,7 +97,10 @@ export class Editor {
     if (changes.note === this.note) this.onDisk = new Set(changes.pageIds);
   }
   saveFailed(changes: Changes): void {
-    if (changes.note === this.note) for (const p of changes.pages) this.dirty.add(p.id);
+    if (changes.note !== this.note) return;
+    for (const p of changes.pages) this.dirty.add(p.id);
+    // Files of pages the note no longer lists may be gone. If undo brings such a page back, write it again.
+    this.onDisk = new Set(changes.pageIds.filter(id => this.onDisk.has(id)));
   }
 
   /* ---------- Text style from the toolbar ---------- */
@@ -122,11 +137,11 @@ export class Editor {
 
   undo(): void {
     blurActive(); // Text being typed becomes its own undo step first.
-    if (!isDrawing() && this.history.undo()) this.options.onChange();
+    if (!this.locked && !isDrawing() && this.history.undo()) this.options.onChange();
   }
   redo(): void {
     blurActive();
-    if (!isDrawing() && this.history.redo()) this.options.onChange();
+    if (!this.locked && !isDrawing() && this.history.redo()) this.options.onChange();
   }
   setTitle(title: string): void {
     this.note.title = title;
@@ -168,6 +183,7 @@ export class Editor {
     this.options.onChange();
   }
   private setPages(after: Page[]): void {
+    finishDrawing(); // Rebuilding the page list would cut off a stroke in progress.
     const note = this.note;
     const values = { before: note.pages, after };
     this.change(side => {
@@ -207,6 +223,7 @@ export class Editor {
 
   /** Shows the page bars in the current language. Other fixed text is changed by translatePage(). */
   refreshText(): void {
+    finishDrawing();
     this.render();
   }
 

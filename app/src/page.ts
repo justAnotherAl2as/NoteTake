@@ -1,6 +1,6 @@
 // One paper page: ink on a canvas, with text boxes placed on top.
 import { colorBefore, edit, recolor, runs } from "./textStyle.ts";
-import { drawPaper, drawPiece, drawStroke, touches } from "./ink.ts";
+import { drawEnd, drawPaper, drawPiece, drawStroke, touches } from "./ink.ts";
 import { translatePage } from "./i18n.ts";
 import {
   MIN_POINT_DISTANCE, PAGE_HEIGHT, PAGE_WIDTH, clamp, newStroke, newTextBox,
@@ -68,7 +68,20 @@ interface ActiveInput {
   delays: number[];
   start: number;
   touch: boolean;
+  /** Where the eraser was last. */
+  last: [number, number] | null;
+  /** Ends the stroke and keeps it. */
+  finish(): void;
+  /** Takes the stroke back. */
   cancel(): void;
+}
+/** A finger resting on a page with the Text tool. Lifting it adds a text box, moving it scrolls. */
+interface Tap {
+  page: Page;
+  pointer: number;
+  x: number;
+  y: number;
+  add(): void;
 }
 
 // Bits in PointerEvent.buttons: the eraser end of a pen, and a pen's side button.
@@ -76,12 +89,23 @@ const PEN_ERASER = 32;
 const PEN_SIDE_BUTTON = 2;
 
 let active: ActiveInput | null = null;
+let tap: Tap | null = null;
 let penSeen = false;
 
 export const isDrawing = () => active !== null;
+/** Ends the stroke being drawn, if there is one, and keeps it. */
+export function finishDrawing(): void {
+  tap = null;
+  active?.finish();
+}
+const blurActive = () => {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+};
 
 /** How soon a second finger must follow the first for both to scroll instead of drawing. */
 const TWO_FINGERS_MS = 300;
+/** How far a finger may move, in window pixels, and still count as a tap. */
+const TAP_DISTANCE = 10;
 /** Where each finger on a page is, in window pixels. */
 const fingers = new Map<number, { x: number; y: number }>();
 /** The fingers that are scrolling, and the scroll they make. */
@@ -105,6 +129,36 @@ function glide(root: HTMLElement, speed: { x: number; y: number }) {
   };
   glideFrame = requestAnimationFrame(step);
 }
+
+/** From the first sign of a pen on, fingers and the resting hand only scroll. */
+function sawPen() {
+  if (penSeen) return;
+  penSeen = true;
+  document.body.classList.add("pen-used");
+}
+// A pen is noticed while it still hovers, before the hand comes down.
+addEventListener("pointerover", e => { if (e.pointerType === "pen") sawPen(); }, true);
+
+/** Listens on the window, so a finger or pen is never missed when its page moved or went away meanwhile. */
+function released(e: PointerEvent) {
+  if (tap?.pointer === e.pointerId) {
+    const { add } = tap;
+    tap = null;
+    if (e.type === "pointerup") add();
+  }
+  fingers.delete(e.pointerId);
+  if (scrollers.delete(e.pointerId) && !scrollers.size && scroll) {
+    // A quick swipe keeps scrolling for a moment.
+    if (e.type === "pointerup" && e.timeStamp - scroll.time < 50) glide(scroll.root, scroll.speed);
+    scroll = null;
+  }
+  if (active?.pointer !== e.pointerId) return;
+  // Systems cancel a touch when they find out it was a resting hand.
+  if (e.type === "pointercancel" && active.touch) active.cancel();
+  else active.finish();
+}
+addEventListener("pointerup", released, true);
+addEventListener("pointercancel", released, true);
 
 /** A text box with a style applied. A spans value of undefined removes the spans. */
 function withStyle(text: TextBox, patch: TextStyle): TextBox {
@@ -143,6 +197,14 @@ export function createPageView(o: Options): PageView {
   /** Per text box: the color for the next letters typed, and the selection when it last lost focus. */
   const typing = new Map<string, { color: string; at: number }>();
   const lastSelection = new Map<string, [number, number]>();
+  /** The colors each text had while it was typed, because the field's own undo only brings back the letters. */
+  const typed = new Map<string, TextBox["spans"]>();
+  const TYPED_MAX = 200;
+
+  /** What the canvas and the text box elements show, so finishing a stroke doesn't draw the whole page again. */
+  let drawnStrokes: Stroke[] | null = null;
+  let drawnPaper: Paper | null = null;
+  let shownTexts: TextBox[] | null = null;
 
   const scale = () => canvas.width / PAGE_WIDTH;
   const find = (id: string) => page.texts.find(t => t.id === id);
@@ -153,6 +215,8 @@ export function createPageView(o: Options): PageView {
     drawPaper(ctx, o.paper());
     for (const s of page.strokes) drawStroke(ctx, s);
     if (active?.page === page && active.line?.tool === "pen") drawStroke(ctx, active.line);
+    drawnStrokes = page.strokes;
+    drawnPaper = o.paper();
   }
 
   function startLive() {
@@ -194,6 +258,7 @@ export function createPageView(o: Options): PageView {
   }
   const resize = new ResizeObserver(fit);
   resize.observe(element);
+  addEventListener("resize", fit); // Zooming or another screen can change the pixels, but not the page's size.
   const nearScreen = new IntersectionObserver(entries => {
     visible = entries[entries.length - 1].isIntersecting;
     fit();
@@ -221,7 +286,9 @@ export function createPageView(o: Options): PageView {
         input.line.points.push([+x.toFixed(1), +y.toFixed(1), +pressure.toFixed(2)]);
         if (input.line.tool === "pen") drawPiece(ctx, input.line, input.line.points.length - 1);
       } else {
-        const left = page.strokes.filter(s => !touches(s, x, y));
+        const from = input.last ?? [x, y];
+        input.last = [x, y];
+        const left = page.strokes.filter(s => !touches(s, from, [x, y]));
         if (left.length !== page.strokes.length) {
           page.strokes = left;
           erased = true;
@@ -256,20 +323,35 @@ export function createPageView(o: Options): PageView {
         scrollers.add(first);
         return startScroll(e);
       }
+      if (tap) {
+        e.preventDefault();
+        scrollers.add(tap.pointer);
+        tap = null;
+        return startScroll(e);
+      }
+      if (settings.tool === "text" && !active) {
+        // Wait and see: this can become a tap or a swipe.
+        e.preventDefault();
+        element.setPointerCapture(e.pointerId);
+        const at = position(e);
+        tap = { page, pointer: e.pointerId, x: e.clientX, y: e.clientY, add: () => startText(at) };
+        return;
+      }
+    }
+    if (e.pointerType === "pen") {
+      sawPen();
+      tap = null;
+      if (active?.touch) active.cancel(); // That was the hand resting on the screen.
     }
     if (active) return;
+    blurActive(); // First, because leaving a field can still change the selected text box.
     o.onTextFocus(null);
-    if (e.pointerType === "pen" && !penSeen) {
-      penSeen = true;
-      document.body.classList.add("pen-used");
-    }
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.preventDefault();
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     // The eraser end of a pen erases, and so does a pen's side button, so it never opens menus mid-writing.
     const penEraser = e.pointerType === "pen" && (e.buttons & (PEN_ERASER | PEN_SIDE_BUTTON)) !== 0;
     const tool = penEraser ? "eraser" : settings.tool;
-    if (tool === "text") return addText(position(e));
+    if (tool === "text") return startText(position(e));
     element.setPointerCapture(e.pointerId);
     if (tool === "highlighter") startLive();
     active = {
@@ -281,12 +363,15 @@ export function createPageView(o: Options): PageView {
       delays: [],
       start: performance.now(),
       touch: e.pointerType === "touch",
+      last: null,
+      finish: () => finish(e.pointerType),
       cancel() {
-        // Takes back a stroke or erasing that was only the start of a two-finger scroll.
         active = null;
         if (this.line?.tool === "highlighter") endLive();
+        const erased = page.strokes !== this.before;
         page.strokes = this.before;
         redraw();
+        if (erased) o.onEdit(); // The page may have been saved without the erased strokes meanwhile.
       },
     };
     addSamples(active, e);
@@ -296,24 +381,29 @@ export function createPageView(o: Options): PageView {
     if (active?.page === page && active.pointer === e.pointerId) addSamples(active, e);
   });
 
-  function finish(e: PointerEvent) {
-    if (active?.page !== page || active.pointer !== e.pointerId) return;
+  function finish(pointerType: string) {
+    if (active?.page !== page) return;
     const input = active;
     active = null;
     const seconds = (performance.now() - input.start) / 1000;
     if (input.samples > 5 && seconds > 0) {
       input.delays.sort((a, b) => a - b);
       o.onReport({
-        input: e.pointerType,
+        input: pointerType,
         pressure: null,
         speed: { pointsPerSecond: input.samples / seconds, delayMs: input.delays[input.delays.length >> 1] },
       });
     }
-    if (input.line?.tool === "highlighter") {
-      endLive();
-      drawStroke(ctx, input.line);
-    }
     const after = input.line ? [...input.before, input.line] : page.strokes;
+    if (input.line) {
+      if (input.line.tool === "highlighter") {
+        endLive();
+        drawStroke(ctx, input.line);
+      } else {
+        drawEnd(ctx, input.line); // The rest was drawn while writing.
+      }
+      if (drawnStrokes === input.before) drawnStrokes = after;
+    }
     if (after !== input.before) o.commitStrokes(input.before, after);
   }
   /** Lets a finger take part in scrolling. Its moves are handled by the listeners below. */
@@ -331,6 +421,10 @@ export function createPageView(o: Options): PageView {
     const before = fingers.get(e.pointerId);
     if (!before) return;
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (tap?.pointer === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_DISTANCE) {
+      tap = null;
+      startScroll(e);
+    }
     if (!scrollers.has(e.pointerId) || !scroll) return;
     // The note follows the middle point of the fingers, so each finger moves it by its share.
     const share = scrollers.size, dt = Math.max(1, e.timeStamp - scroll.time);
@@ -339,21 +433,10 @@ export function createPageView(o: Options): PageView {
     scroll.speed = { x: 0.8 * (dx / dt) + 0.2 * scroll.speed.x, y: 0.8 * (dy / dt) + 0.2 * scroll.speed.y };
     scroll.time = e.timeStamp;
   });
-  const fingerUp = (e: PointerEvent) => {
-    fingers.delete(e.pointerId);
-    if (!scrollers.delete(e.pointerId) || scrollers.size || !scroll) return;
-    // A quick swipe keeps scrolling for a moment.
-    if (e.type === "pointerup" && e.timeStamp - scroll.time < 50) glide(scroll.root, scroll.speed);
-    scroll = null;
-  };
-  element.addEventListener("pointerup", fingerUp);
-  element.addEventListener("pointercancel", fingerUp);
-
-  element.addEventListener("pointerup", finish);
-  element.addEventListener("pointercancel", finish);
   element.addEventListener("contextmenu", e => {
     e.preventDefault();
     if ((e as PointerEvent).pointerType === "pen" || active) return;
+    tap = null; // A long press opens the menu and adds no text box.
     const fromMouse = e.button === 2 && (e.clientX || e.clientY);
     o.onPageMenu(fromMouse ? undefined : { x: element.getBoundingClientRect().left + 16, y: Math.max(80, element.getBoundingClientRect().top + 16) });
   });
@@ -365,12 +448,17 @@ export function createPageView(o: Options): PageView {
     area.style.height = `${area.scrollHeight}px`;
   }
 
+  function startText(at: [number, number]) {
+    blurActive();
+    o.onTextFocus(null);
+    addText(at);
+  }
   function addText([x, y]: [number, number]) {
     const box = newTextBox(x, y - settings.textSize * 0.75, settings.colors.text, settings.textSize);
     newBox = box.id;
     page.texts = [...page.texts, box];
     syncTexts();
-    layer.querySelector<HTMLTextAreaElement>(`[data-id="${box.id}"] textarea`)?.focus();
+    areaOf(box.id)?.focus();
   }
 
   /** Records one undo step for everything typed since the box got focus. Empty boxes are removed. */
@@ -412,6 +500,7 @@ export function createPageView(o: Options): PageView {
     area.addEventListener("focus", () => {
       const isNew = newBox === id;
       newBox = null;
+      typed.clear();
       editing = { id, before: isNew ? page.texts.filter(t => t.id !== id) : copyOne(page.texts, id) };
       // Typing changes the box in place, so give it a fresh copy. Undo steps keep the old one unchanged.
       page.texts = copyOne(page.texts, id);
@@ -421,11 +510,15 @@ export function createPageView(o: Options): PageView {
       lastSelection.set(id, [area.selectionStart, area.selectionEnd]);
       finishEditing(id);
     });
-    area.addEventListener("input", () => {
+    area.addEventListener("input", e => {
       const text = find(id);
       if (!text) return;
       const chosen = typing.get(id);
-      const spans = edit(text, area.value, chosen?.color ?? null, area.selectionEnd);
+      typed.delete(text.text);
+      typed.set(text.text, text.spans);
+      if (typed.size > TYPED_MAX) typed.delete(typed.keys().next().value!);
+      const undone = (e as InputEvent).inputType?.startsWith("history") && typed.has(area.value);
+      const spans = undone ? typed.get(area.value) : edit(text, area.value, chosen?.color ?? null, area.selectionEnd);
       if (chosen) chosen.at = area.selectionEnd; // Keep typing in that color.
       if (spans) text.spans = spans;
       else delete text.spans;
@@ -489,8 +582,8 @@ export function createPageView(o: Options): PageView {
     return box;
   }
 
-  const el = (id: string) => layer.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
-  const areaOf = (id: string) => layer.querySelector<HTMLTextAreaElement>(`[data-id="${id}"] textarea`);
+  const el = (id: string) => layer.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)!;
+  const areaOf = (id: string) => layer.querySelector<HTMLTextAreaElement>(`[data-id="${CSS.escape(id)}"] textarea`);
 
   /** Draws the colored letters and sets the cursor to the color the next letter will get. */
   function showText(box: HTMLElement | null, text: TextBox) {
@@ -597,14 +690,15 @@ export function createPageView(o: Options): PageView {
       fitText(area);
     }
     for (const el of existing.values()) el.remove();
+    shownTexts = page.texts;
   }
 
   syncTexts();
   return {
     element,
     refresh() {
-      redraw();
-      syncTexts();
+      if (drawnStrokes !== page.strokes || drawnPaper !== o.paper()) redraw();
+      if (shownTexts !== page.texts) syncTexts();
     },
     styleText,
     endPreview,
@@ -612,6 +706,9 @@ export function createPageView(o: Options): PageView {
     destroy() {
       resize.disconnect();
       nearScreen.disconnect();
+      removeEventListener("resize", fit);
+      if (active?.page === page) active = null; // Never block drawing on the next note.
+      if (tap?.page === page) tap = null;
     },
   };
 }

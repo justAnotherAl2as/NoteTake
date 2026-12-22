@@ -1,6 +1,7 @@
 // The color picker: a color wheel, a brightness slider, a hex field, recent colors,
 // and an eyedropper that can pick a color from anywhere on the screen.
 import { canPickFromScreen, invoke } from "./platform.ts";
+import { readStore, writeStore } from "./browserStore.ts";
 import { hsvToHex, hsvToRgb, parseHex, rgbToHsv, type Hsv } from "./colorMath.ts";
 import { t, translatePage } from "./i18n.ts";
 
@@ -11,7 +12,7 @@ const WHEEL_SIZE = 200;
 
 function loadRecent(): string[] {
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    const list: unknown = JSON.parse(readStore(RECENT_KEY) ?? "[]");
     return Array.isArray(list) ? list.filter((c): c is string => typeof c === "string" && parseHex(c) !== null) : [];
   } catch {
     return [];
@@ -24,7 +25,6 @@ export function createColorPicker(
 ): void {
   const panel = document.createElement("div");
   panel.className = "color-panel";
-  panel.popover = "auto";
   panel.setAttribute("role", "dialog");
   panel.dataset.tLabel = "chooseColor";
   panel.innerHTML = `
@@ -39,7 +39,6 @@ export function createColorPicker(
   document.body.append(panel);
   translatePage(panel);
   panel.setAttribute("aria-label", t.chooseColor);
-  anchor.popoverTargetElement = panel;
 
   const q = <T extends Element>(selector: string) => panel.querySelector<T>(selector)!;
   const wheel = q<HTMLCanvasElement>("canvas");
@@ -127,6 +126,7 @@ export function createColorPicker(
     drop.disabled = true;
     hint.hidden = false;
     hint.classList.remove("error");
+    hint.textContent = t.pickHint; // An error may have replaced it.
     // Shows the color under the mouse while picking, without choosing it yet.
     const preview = setInterval(async () => {
       const color = await invoke<string | null>("screen_color_at_cursor");
@@ -154,8 +154,8 @@ export function createColorPicker(
     }
   });
 
-  panel.addEventListener("toggle", e => {
-    if ((e as ToggleEvent).newState === "open") {
+  function toggled(open: boolean) {
+    if (open) {
       opened = get();
       hsv = rgbToHsv(parseHex(opened) ?? [0, 0, 0]);
       drawWheel();
@@ -163,13 +163,34 @@ export function createColorPicker(
       renderRecent();
       const box = anchor.getBoundingClientRect();
       panel.style.left = `${Math.max(8, Math.min(box.left, innerWidth - panel.offsetWidth - 8))}px`;
-      panel.style.top = `${box.bottom + 6}px`;
+      panel.style.top = `${Math.max(8, Math.min(box.bottom + 6, innerHeight - panel.offsetHeight - 8))}px`;
     } else {
       if (get() !== opened) {
         const list = [get(), ...loadRecent().filter(c => c !== get())].slice(0, RECENT_MAX);
-        localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+        writeStore(RECENT_KEY, JSON.stringify(list));
       }
       done();
     }
+  }
+
+  if ("popover" in HTMLElement.prototype) {
+    panel.popover = "auto";
+    anchor.popoverTargetElement = panel;
+    panel.addEventListener("toggle", e => toggled((e as ToggleEvent).newState === "open"));
+    return;
+  }
+  // Older browsers (iPadOS 16, for example) have no popovers, so the panel is opened and closed by hand.
+  panel.hidden = true;
+  const setOpen = (open: boolean) => {
+    if (!panel.hidden === open) return;
+    panel.hidden = !open;
+    toggled(open);
+  };
+  anchor.addEventListener("click", () => setOpen(!!panel.hidden));
+  addEventListener("pointerdown", e => {
+    if (!panel.contains(e.target as Node) && !anchor.contains(e.target as Node)) setOpen(false);
+  }, true);
+  addEventListener("keydown", e => {
+    if (e.key === "Escape") setOpen(false);
   });
 }

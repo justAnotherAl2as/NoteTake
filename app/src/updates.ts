@@ -16,6 +16,8 @@ interface UpdateInfo {
 export interface UpdateOptions {
   /** Saves everything. Returns false if something could not be saved. */
   saveAll(): Promise<boolean>;
+  /** Shows a problem with an update the user agreed to. */
+  report(problem: string): void;
   /** False in tests, so they don't go online. */
   automatic: boolean;
 }
@@ -28,6 +30,11 @@ export function setupUpdates(o: UpdateOptions): () => Promise<string> {
   async function check(manual: boolean): Promise<string> {
     if (busy) return t.alreadyChecking;
     busy = true;
+    let agreed = false;
+    const problem = (text: string) => {
+      if (agreed && !manual) o.report(text); // Nobody reads the result of an automatic check.
+      return text;
+    };
     try {
       const info = await invoke<UpdateInfo | null>("check_update");
       if (!info) return t.newest;
@@ -38,16 +45,18 @@ export function setupUpdates(o: UpdateOptions): () => Promise<string> {
         message: t.updateMessage,
         confirm: t.updateNow,
         cancel: t.later,
+        unexpected: !manual,
       });
       if (!now) {
         declined = info.version;
         return t.offeredAgain(info.version);
       }
-      if (!(await o.saveAll())) return t.updateNotSaved;
+      agreed = true;
+      if (!(await o.saveAll())) return problem(t.updateNotSaved);
       await invoke("install_update");
       return t.installing;
     } catch (error) {
-      return t.updateFailed(error instanceof Error ? error.message : String(error));
+      return problem(t.updateFailed(error instanceof Error ? error.message : String(error)));
     } finally {
       busy = false;
     }

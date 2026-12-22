@@ -31,6 +31,14 @@ test("the cursor decides where a repeated letter was typed", () => {
   assert.deepEqual(edit(box, "aaa", GREEN, 2), [{ from: 0, to: 1, color: RED }, { from: 1, to: 2, color: GREEN }]);
 });
 
+test("span fields from newer versions stay with their letters", () => {
+  const bold = { from: 4, to: 7, color: BLACK, bold: true };
+  const box = { text: "one two", color: BLACK, spans: [bold] };
+  assert.deepEqual(edit(box, "one, two", null, 4), [{ ...bold, from: 5, to: 8 }]);
+  assert.deepEqual(edit(box, "one twos", null), [{ ...bold, to: 8 }]);
+  assert.deepEqual(recolor(box, 0, 7, RED), [{ from: 0, to: 4, color: RED }, { ...bold, color: RED }]);
+});
+
 test("spans past the end of the text are ignored", () => {
   // An older NoteTake keeps spans but doesn't move them when the text changes.
   assert.deepEqual(runs({ text: "hi", color: BLACK, spans: [{ from: 1, to: 9, color: RED }] }),

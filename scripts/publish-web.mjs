@@ -3,13 +3,18 @@
 // Build first with `npm run build:web` in app/. Then commit and push the WebNoteTake folder.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "..");
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const target = process.argv[2];
 const dist = path.join(root, "app", "dist-web");
 if (!target) throw new Error("Usage: node scripts/publish-web.mjs <WebNoteTake folder>");
 if (!fs.existsSync(path.join(dist, "index.html"))) throw new Error("Build the web editor first: npm run build:web in app/");
-if (!fs.existsSync(path.join(target, ".git"))) throw new Error(`${target} is not a git repo. Refusing to replace its files.`);
+// Everything in the target is deleted, so make sure it is the right repo.
+const gitConfig = path.join(target, ".git", "config");
+if (!fs.existsSync(gitConfig) || !/\/WebNoteTake(\.git)?\s*$/m.test(fs.readFileSync(gitConfig, "utf8"))) {
+  throw new Error(`${target} is not the WebNoteTake repo. Refusing to replace its files.`);
+}
 const { version } = JSON.parse(fs.readFileSync(path.join(root, "app", "package.json"), "utf8"));
 
 // Everything is replaced except the repo itself, so files of older builds don't pile up.

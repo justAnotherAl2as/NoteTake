@@ -83,7 +83,7 @@ async fn export_note(app: tauri::AppHandle, name: String, kind: String, content:
             .transpose()?,
     };
     let Some(path) = path else { return Ok(false) };
-    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    notes::write_export(&path, &content).map_err(|e| e.to_string())?;
     Ok(true)
 }
 

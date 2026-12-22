@@ -3,8 +3,9 @@ import { IS_WEB, appVersion, invoke, onWindowClose, saveNoteFile, setWindowTheme
 import { setupUpdates } from "./updates.ts";
 import { createColorPicker } from "./color.ts";
 import { inkCursor } from "./cursor.ts";
+import { readStore, writeStore } from "./browserStore.ts";
 import { ask, askText } from "./dialog.ts";
-import { Editor } from "./editor.ts";
+import { Editor, type Changes } from "./editor.ts";
 import { menuPoint, showMenu } from "./menu.ts";
 import { PAGE_WIDTH, PAPERS, PEN_SIZES, TEXT_SIZES, clamp, newNote, type Note, type Paper } from "./note.ts";
 import {
@@ -13,6 +14,7 @@ import {
 } from "./noteFile.ts";
 import { LANGUAGES, setLanguage, t, translatePage, type Language } from "./i18n.ts";
 import { THEMES, readPrefs, writePrefs, type Prefs, type StoredPrefs, type Theme } from "./prefs.ts";
+import { SaveQueue } from "./saveQueue.ts";
 import type { PenReport, Settings, Tool } from "./page.ts";
 import {
   listNotes, loadLegacy, loadMeta, loadNote, retireLegacy, saveMeta, saveNote, trashNote, type NoteSummary,
@@ -21,6 +23,7 @@ import {
 
 const PRESETS = { black: "#1d2433", blue: "#2257c4", red: "#c62828", green: "#2e7d32", yellow: "#ffd400" } as const;
 const SAVE_DELAY_MS = 500;
+const SAVE_RETRY_MS = 5000;
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const settings: Settings = {
@@ -41,8 +44,8 @@ const errorText = (error: unknown) =>
 // The last choice is also kept in the browser storage, so the first frame already has the right language
 // and colors. settings.json stays the real copy.
 const PREFS_HINT = "notetake-prefs";
-let prefs: Prefs = readPrefs(localStorage.getItem(PREFS_HINT), navigator.languages).prefs;
-let storedPrefs: StoredPrefs = {};
+let prefs: Prefs = readPrefs(readStore(PREFS_HINT), navigator.languages).prefs;
+let storedPrefs: StoredPrefs | null = null; // null until settings.json was read.
 const darkSystem = matchMedia("(prefers-color-scheme: dark)");
 
 function applyTheme() {
@@ -74,7 +77,7 @@ const savedText = () => (IS_WEB ? t.webStatus : t.saved);
 function applyPrefs() {
   applyTheme();
   applyLanguage();
-  localStorage.setItem(PREFS_HINT, JSON.stringify(prefs));
+  writeStore(PREFS_HINT, JSON.stringify(prefs));
 }
 applyPrefs();
 
@@ -90,8 +93,11 @@ async function changePrefs(patch: Partial<Prefs>) {
     updateColors();
     if (showedSaved) setStatus(savedText());
   }
-  const content = writePrefs(storedPrefs, prefs);
   try {
+    // If reading failed at the start, read again first. Writing without it would lose settings this version
+    // doesn't know.
+    storedPrefs ??= readPrefs(await invoke<string | null>("load_settings"), navigator.languages).stored;
+    const content = writePrefs(storedPrefs, prefs);
     await invoke("save_settings", { content });
     storedPrefs = JSON.parse(content);
     get("settings-status").textContent = "";
@@ -142,57 +148,66 @@ function setupSettings() {
 
 /* ---------- Saving ---------- */
 
-let unsaved = false;
-let saveTimer: number | undefined;
-let saving: Promise<void> = Promise.resolve();
-
 function setStatus(text: string, isError = false) {
   get("status").textContent = text;
   get("status").classList.toggle("error", isError);
 }
 
 function noteChanged() {
-  unsaved = true;
   notDownloaded.add(editor.note.id);
   setStatus(IS_WEB ? t.webStatus : t.saving);
   updateControls();
-  clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => void flush(), SAVE_DELAY_MS);
+  saver.changed();
 }
 
-/** Saves now if needed. Returns false if the latest changes are not on disk. */
+const saver = new SaveQueue<Changes>({
+  take: () => editor.takeChanges(),
+  save: changes => saveNote(changes.note, changes.pages),
+  saved(changes) {
+    editor.saved(changes);
+    remember(changes.note);
+    if (!saver.unsaved) setStatus(savedText());
+  },
+  failed(changes, error) {
+    editor.saveFailed(changes);
+    setStatus(t.notSaved(errorText(error)), true);
+  },
+  delayMs: SAVE_DELAY_MS,
+  retryMs: SAVE_RETRY_MS,
+});
+
+/** Saves now, including a stroke or text that is not finished yet. Returns false if something is not saved. */
 async function flush(): Promise<boolean> {
-  clearTimeout(saveTimer);
-  saving = saving.then(async () => {
-    if (!unsaved) return;
-    unsaved = false;
-    const changes = editor.takeChanges();
-    try {
-      await saveNote(changes.note, changes.pages);
-      editor.saved(changes);
-      remember(changes.note);
-      if (!unsaved) setStatus(savedText());
-    } catch (error) {
-      editor.saveFailed(changes);
-      unsaved = true;
-      setStatus(t.notSaved(errorText(error)), true);
-    }
-  });
-  await saving;
-  return !unsaved;
+  do {
+    editor.finishInput();
+    if (!(await saver.flush())) return false;
+  } while (editor.hasOpenInput); // A new stroke was started while saving.
+  return true;
+}
+
+/** Blocks editing for a moment, while there is no note that edits could belong to. */
+function setLocked(locked: boolean) {
+  if (locked) editor.finishInput();
+  editor.locked = locked;
+  for (const el of document.querySelectorAll<HTMLElement>("aside, header, #workspace")) el.inert = locked;
 }
 
 /* ---------- Note list ---------- */
 
 function remember(note: Note) {
-  const summary = { id: note.id, title: note.title, pinned: note.pinned, modified: Date.now(), legacy: false };
-  notes = [summary, ...notes.filter(n => n.id !== note.id)];
+  const entry = { id: note.id, title: note.title, pinned: note.pinned, modified: Date.now(), legacy: false };
+  notes = [entry, ...notes.filter(n => n.id !== note.id)];
   renderList();
 }
 const summary = (id: string) => notes.find(n => n.id === id);
 const nameOf = (n: { title: string }) => n.title || t.untitled;
 
+let shownList = "";
 function renderList() {
+  // Saving calls this often. Replacing rows that didn't change would swallow a click that is just happening.
+  const list = JSON.stringify([prefs.language, editor.note.id, notes.map(n => [n.id, n.title, n.pinned])]);
+  if (list === shownList) return;
+  shownList = list;
   const item = (n: NoteSummary) => {
     const row = document.createElement("div");
     row.className = "note-item";
@@ -254,6 +269,7 @@ async function changeNote(id: string, patch: { title?: string; pinned?: boolean 
     } else {
       const meta = { ...(await loadMeta(id)), ...patch };
       await saveMeta(meta);
+      notDownloaded.add(id);
     }
     notes = notes.map(n => (n.id === id ? { ...n, ...patch } : n));
     renderList();
@@ -271,13 +287,15 @@ async function renameNote(id: string) {
 }
 
 async function duplicateNote(id: string) {
+  const request = ++lastRequest;
   if (!(await flush())) return;
   try {
     const source = id === editor.note.id ? editor.note : await loadNote(id);
     const copy = copyNote(source, t.copyName(nameOf(source)));
     await saveNote(copy, copy.pages);
-    show(copy, true);
+    notDownloaded.add(copy.id);
     remember(copy);
+    if (!(await replaceNote(request, copy))) return;
     setStatus(t.copyMade);
   } catch (error) {
     setStatus(t.couldNotCopy(errorText(error)), true);
@@ -293,19 +311,25 @@ async function deleteNote(id: string) {
     confirm: t.delete,
     danger: true,
   });
-  if (!confirmed || !(await flush())) return;
+  if (!confirmed) return;
+  const request = ++lastRequest; // A note that is still loading must not appear after this.
   const isOpen = id === editor.note.id;
+  // Nothing can be drawn into a note that is being deleted: the next save would bring it back.
+  if (isOpen) setLocked(true);
   try {
+    if (isOpen && !(await flush())) return;
     if (summary(id)) await trashNote(id);
     notes = notes.filter(other => other.id !== id);
     notDownloaded.delete(id);
-    if (isOpen) await openFirst();
+    if (isOpen) await openFirst(request);
     renderList();
     setStatus(t.noteDeleted);
   } catch (error) {
     // Never leave a deleted note on screen, because the next edit would save it again.
     if (isOpen && !summary(id)) show(newNote(), false);
     setStatus(errorText(error), true);
+  } finally {
+    if (isOpen) setLocked(false);
   }
 }
 
@@ -334,21 +358,34 @@ function show(note: Note, saved: boolean) {
   updateControls();
   updateCursor();
 }
+/** Counts requests to show another note. Only the newest one may do it, so a slow note can't replace a later choice. */
+let lastRequest = 0;
+
+/**
+ * Shows a note that was just loaded or made. The old note could be edited until now, so it is saved again
+ * first. Nothing may wait between that and show(). Returns false if the old note has to stay.
+ */
+async function replaceNote(request: number, note: Note): Promise<boolean> {
+  if (request !== lastRequest || !(await flush()) || request !== lastRequest) return false;
+  show(note, true);
+  return true;
+}
 async function openNote(id: string) {
+  const request = ++lastRequest;
   if (id === editor.note.id || !(await flush())) return;
   try {
-    show(await loadNote(id), true);
-    setStatus(savedText());
+    if (await replaceNote(request, await loadNote(id))) setStatus(savedText());
   } catch (error) {
+    if (request !== lastRequest) return;
     setStatus(error instanceof NewerFormatError ? t.newerFormat : t.couldNotOpen(errorText(error)), true);
   }
 }
 /** Opens the first pinned note, else the newest. Notes that can't be opened are skipped. */
-async function openFirst() {
+async function openFirst(request: number) {
   const candidates = [...notes.filter(n => n.pinned), ...notes.filter(n => !n.pinned)].filter(n => !n.legacy);
   for (const n of candidates) {
     try {
-      show(await loadNote(n.id), true);
+      await replaceNote(request, await loadNote(n.id));
       return;
     } catch {
       // Try the next one. The note stays in the list, and opening it shows why it failed.
@@ -357,7 +394,8 @@ async function openFirst() {
   show(newNote(), false);
 }
 async function createNote() {
-  if (!(await flush())) return;
+  const request = ++lastRequest;
+  if (!(await flush()) || request !== lastRequest) return;
   show(newNote(), false);
   setStatus(IS_WEB ? t.webStatus : t.newNoteStatus);
 }
@@ -368,7 +406,8 @@ async function createNote() {
 const notDownloaded = new Set<string>();
 
 async function downloadNote(id: string) {
-  if (!(await flush())) return;
+  // The open note is exported from memory, so it can still be rescued when saving fails (a full disk).
+  if (id === editor.note.id) await flush();
   try {
     const note = id === editor.note.id ? editor.note : await loadNote(id);
     if (!(await saveNoteFile(noteFileName(note.title, t.untitled), t.noteFileType, toNoteFile(note)))) return;
@@ -386,13 +425,15 @@ function importNote() {
   picker.accept = `${NOTE_FILE_EXTENSION},application/json`;
   picker.addEventListener("change", async () => {
     const file = picker.files?.[0];
-    if (!file || !(await flush())) return;
+    if (!file) return;
+    const request = ++lastRequest;
+    if (!(await flush())) return;
     try {
       const source = fromNoteFile(await file.text());
       const note = copyNote(source, source.title);
       await saveNote(note, note.pages);
-      show(note, true);
       remember(note);
+      if (!(await replaceNote(request, note))) return;
       setStatus(t.imported(nameOf(note)));
     } catch (error) {
       setStatus(t.couldNotImport(errorText(error)), true);
@@ -546,7 +587,11 @@ for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) {
 sizeControl(get("size"), get("size-number"), PEN_SIZES, 0.5, () => settings.size, v => { settings.size = v; });
 sizeControl(null, get("text-size"), TEXT_SIZES, 1, () => settings.textSize, v => { settings.textSize = v; });
 get("text-size").addEventListener("change", () => {
-  if (settings.tool === "text" && editor.styleText({ size: settings.textSize }, "apply")) editor.focusSelectedText();
+  if (settings.tool === "text") editor.styleText({ size: settings.textSize }, "apply");
+});
+get("text-size").addEventListener("keydown", e => {
+  // Enter goes back to the text. The "change" event with the new size comes right after this one.
+  if (e.key === "Enter" && settings.tool === "text") setTimeout(() => editor.focusSelectedText());
 });
 setTool("pen");
 updateControls();
@@ -570,10 +615,8 @@ get("about").addEventListener("click", () => get<HTMLDialogElement>("about-box")
 
 const checkForUpdates = setupUpdates({
   automatic: !IS_WEB && !(await invoke<boolean>("test_mode").catch(() => false)),
-  async saveAll() {
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    return flush();
-  },
+  saveAll: flush,
+  report: text => setStatus(text, true),
 });
 get("check-updates").addEventListener("click", async () => {
   const button = get<HTMLButtonElement>("check-updates");
@@ -586,7 +629,7 @@ void appVersion().then(version => { get("version").textContent = version; });
 
 addEventListener("keydown", e => {
   // Text fields keep their own undo.
-  if (!e.ctrlKey || (e.target as Element).matches("textarea, input:not([type=range])")) return;
+  if (!(e.ctrlKey || e.metaKey) || (e.target as Element).matches("textarea, input:not([type=range])")) return;
   const key = e.key.toLowerCase();
   if (key !== "z" && key !== "y") return;
   e.preventDefault();
@@ -596,7 +639,6 @@ addEventListener("keydown", e => {
 /* ---------- Start and close ---------- */
 
 onWindowClose(async cancel => {
-  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (await flush()) return;
   const close = await ask({
     title: t.closeUnsavedTitle,
@@ -608,16 +650,19 @@ onWindowClose(async cancel => {
 });
 
 setupSettings();
-await loadPrefs();
+setLocked(true); // Until a note is open, there is nothing to draw on.
 try {
+  await loadPrefs();
   const list = await listNotes();
   notes = list.notes;
   const failed = await convertOldNotes();
-  if (!unsaved) await openFirst();
+  await openFirst(lastRequest);
   renderList();
   if (IS_WEB) setStatus(t.webStatus); // Says from the start that nothing is kept.
   if (failed.length) setStatus(t.couldNotConvert(failed.join(", ")), true);
   else if (list.unreadable.length) setStatus(t.couldNotRead(list.unreadable.join(", ")), true);
 } catch (error) {
   setStatus(t.couldNotOpenNotes(errorText(error)), true);
+} finally {
+  setLocked(false);
 }

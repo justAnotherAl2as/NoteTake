@@ -88,10 +88,16 @@ function drawHighlight(ctx: CanvasRenderingContext2D, s: Stroke): void {
 export function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke): void {
   if (s.tool === "highlighter") return drawHighlight(ctx, s);
   s.points.forEach((_, i) => drawPiece(ctx, s, i));
+  drawEnd(ctx, s);
+}
+
+/** Pieces of a pen stroke stop halfway between points. This adds the last half. */
+export function drawEnd(ctx: CanvasRenderingContext2D, s: Stroke): void {
   if (s.points.length < 2) return;
-  // Pieces stop halfway between points, so the last half is added here.
   const [a, b] = s.points.slice(-2);
   const start = middle(a, b);
+  ctx.strokeStyle = s.color;
+  ctx.lineCap = "round";
   ctx.lineWidth = strokeWidth(s, b[2]);
   ctx.beginPath();
   ctx.moveTo(start[0], start[1]);
@@ -105,8 +111,16 @@ function distanceToLine(x: number, y: number, a: Point, b: Point): number {
   return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
 }
 
-/** Whether an eraser at x, y touches the stroke. */
-export function touches(s: Stroke, x: number, y: number): boolean {
+/** Whether an eraser that moved in a straight line touches the stroke. Fast moves have few points. */
+export function touches(s: Stroke, from: [number, number], to: [number, number]): boolean {
   const reach = 10 + strokeWidth(s, 1) / 2;
-  return s.points.some((p, i) => distanceToLine(x, y, s.points[Math.max(0, i - 1)], p) < reach);
+  const steps = Math.max(1, Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / reach));
+  return s.points.some((p, i) => {
+    const previous = s.points[Math.max(0, i - 1)];
+    for (let n = 0; n <= steps; n++) {
+      const x = from[0] + (to[0] - from[0]) * n / steps, y = from[1] + (to[1] - from[1]) * n / steps;
+      if (distanceToLine(x, y, previous, p) < reach) return true;
+    }
+    return false;
+  });
 }

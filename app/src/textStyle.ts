@@ -23,15 +23,27 @@ export function expand(box: Styled): (string | null)[] {
   return out;
 }
 
-/** Turns per-character colors back into the fewest spans. Returns undefined when nothing differs from the box color. */
-export function compact(colors: (string | null)[], base: string): Span[] | undefined {
+/** Span fields this version doesn't know. They stay with their letters (docs/FORMAT.md, rule 2). */
+type Extra = Record<string, unknown> | undefined;
+function extras(box: Styled): Extra[] {
+  const out: Extra[] = new Array(box.text.length).fill(undefined);
+  for (const { from, to, color: _, ...rest } of box.spans ?? []) {
+    out.fill(Object.keys(rest).length ? rest : undefined, Math.min(from, out.length), Math.min(to, out.length));
+  }
+  return out;
+}
+
+/** Turns per-character colors back into the fewest spans. Returns undefined when nothing differs from the box. */
+function compact(colors: (string | null)[], base: string, extra: Extra[]): Span[] | undefined {
   const spans: Span[] = [];
+  let lastExtra: Extra;
   for (let i = 0; i < colors.length; i++) {
-    const c = colors[i];
-    if (c === null || sameColor(c, base)) continue;
+    const c = colors[i] ?? base;
+    if (sameColor(c, base) && !extra[i]) continue;
     const last = spans.at(-1);
-    if (last && last.to === i && sameColor(last.color, c)) last.to = i + 1;
-    else spans.push({ from: i, to: i + 1, color: c.toLowerCase() });
+    if (last && last.to === i && sameColor(last.color, c) && lastExtra === extra[i]) last.to = i + 1;
+    else spans.push({ ...extra[i], from: i, to: i + 1, color: c.toLowerCase() });
+    lastExtra = extra[i];
   }
   return spans.length ? spans : undefined;
 }
@@ -53,7 +65,7 @@ export function runs(box: Styled): { text: string; color: string }[] {
 export function recolor(box: Styled, from: number, to: number, color: string): Span[] | undefined {
   const colors = expand(box);
   for (let i = Math.max(0, from); i < Math.min(to, colors.length); i++) colors[i] = color;
-  return compact(colors, box.color);
+  return compact(colors, box.color, extras(box));
 }
 
 /** The color of the character before a position, which is what text typed there gets. */
@@ -78,10 +90,11 @@ export function edit(box: Styled, newText: string, typing: string | null, caret 
   const colors = expand(box);
   const added = newText.length - prefix - suffix;
   // Typing over a selection keeps the color of what it replaces.
-  const replaced = old.length - suffix > prefix ? colors[prefix] : undefined;
-  const color = typing ?? (replaced !== undefined ? replaced : prefix > 0 ? colors[prefix - 1] : colors[prefix] ?? null);
-  const next = [...colors.slice(0, prefix), ...new Array(added).fill(color), ...colors.slice(old.length - suffix)];
-  return compact(next, box.color);
+  const source = old.length - suffix > prefix || prefix === 0 ? prefix : prefix - 1;
+  const change = <T>(list: T[], value: T): T[] =>
+    [...list.slice(0, prefix), ...new Array<T>(added).fill(value), ...list.slice(old.length - suffix)];
+  const extra = extras(box);
+  return compact(change(colors, typing ?? colors[source] ?? null), box.color, change(extra, extra[source]));
 }
 
 export const isSpan = (v: unknown, isColor: (c: unknown) => boolean): v is Span => {

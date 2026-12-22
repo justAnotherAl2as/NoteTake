@@ -63,7 +63,7 @@ header { position: sticky; top: 0; z-index: 3; background: var(--panel); border-
 #status.error { color: var(--danger); font-weight: 600; }
 
 /* Color picker */
-.color-panel { position: fixed; inset: auto; margin: 0; width: 240px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 24px var(--shadow); }
+.color-panel { position: fixed; z-index: 20; max-height: calc(100vh - 16px); overflow: auto; inset: auto; margin: 0; width: 240px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 24px var(--shadow); }
 .color-panel .wheel { position: relative; width: 200px; height: 200px; margin: 0 auto 10px; touch-action: none; }
 .color-panel canvas { width: 100%; height: 100%; cursor: crosshair; }
 .color-panel .marker { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #0008; pointer-events: none; }
@@ -79,6 +79,7 @@ header { position: sticky; top: 0; z-index: 3; background: var(--panel); border-
 /* Pages */
 main { max-width: 900px; margin: 0 auto; padding: 24px 16px; }
 #title { width: 100%; border: 0; background: transparent; padding: 0; margin-bottom: 16px; font-size: 28px; font-weight: 600; outline: 0; }
+#title:focus { box-shadow: 0 2px 0 var(--accent); }
 #pages { display: flex; flex-direction: column; gap: 8px; }
 .page { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .page { --scale: 1; position: relative; width: 100%; aspect-ratio: 1000 / 1414; background: #fff; box-shadow: 0 1px 4px var(--shadow); touch-action: none; cursor: var(--ink-cursor, crosshair); }
@@ -93,7 +94,7 @@ main { max-width: 900px; margin: 0 auto; padding: 24px 16px; }
 .texts { position: absolute; inset: 0; pointer-events: none; }
 .textbox { position: absolute; }
 body[data-tool="text"] .textbox { pointer-events: auto; outline: 1px dashed #9fb3d9; }
-.textbox textarea, .textbox .shown { display: block; width: 100%; margin: 0; padding: 0; border: 0; line-height: 1.35; font: inherit; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word; tab-size: 8; }
+.textbox textarea, .textbox .shown { display: block; width: 100%; margin: 0; padding: 0; border: 0; font: inherit; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word; tab-size: 8; }
 .textbox textarea { position: relative; background: transparent; resize: none; overflow: hidden; outline: 0; color: transparent; }
 .textbox textarea::selection { background: rgb(34 87 196 / 0.25); }
 .textbox .shown { position: absolute; left: 0; top: 0; pointer-events: none; }

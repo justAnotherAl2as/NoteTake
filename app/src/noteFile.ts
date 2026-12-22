@@ -82,6 +82,7 @@ export function toMeta(note: Note): StoredMeta {
 
 export const toStoredPage = (page: Page): StoredPage => ({
   ...page,
+  texts: page.texts.filter(t => t.text.trim()), // Empty boxes go away when they are left, so they are not kept.
   strokes: page.strokes.map(s => ({ ...s, points: encodePoints(s.points) })),
 });
 
@@ -176,14 +177,18 @@ export function upgradeFromV1(v: unknown): Note | null {
 /** Converts any older format this version knows. */
 export const upgradeOld = (v: unknown) => upgradeFromV2(v) ?? upgradeFromV1(v);
 
-/** A copy with new ids, so it is saved as a separate note. */
+/** A copy with new ids everywhere, so it is saved as a separate note. */
 export function copyNote(note: Note, title: string): Note {
   return {
-    ...structuredClone(note),
+    ...structuredClone({ ...note, pages: [] }),
     id: newId(),
     title,
     pinned: false,
-    pages: note.pages.map(p => ({ ...structuredClone(p), id: newId() })),
+    pages: note.pages.map(page => {
+      const copy = structuredClone(page);
+      for (const item of [...copy.strokes, ...copy.texts]) item.id = newId();
+      return { ...copy, id: newId() };
+    }),
   };
 }
 
@@ -219,6 +224,9 @@ export function fromNoteFile(text: string): Note {
 
 /** A file name for downloading a note. */
 export function noteFileName(title: string, fallback: string): string {
-  const name = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || fallback;
-  return name.replace(/\.+$/, "") + NOTE_FILE_EXTENSION;
+  const allowed = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").replace(/\s+/g, " ").trim();
+  // Cut by whole characters, because half an emoji is not valid text.
+  const name = [...allowed].slice(0, 80).join("").replace(/[. ]+$/, "") || fallback;
+  const reserved = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name); // Windows keeps these names for devices.
+  return (reserved ? "_" : "") + name + NOTE_FILE_EXTENSION;
 }
