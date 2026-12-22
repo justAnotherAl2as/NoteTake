@@ -16,6 +16,37 @@ const { version } = JSON.parse(fs.readFileSync(path.join(root, "app", "package.j
 for (const name of fs.readdirSync(target)) {
   if (name !== ".git") fs.rmSync(path.join(target, name), { recursive: true, force: true });
 }
+// GitHub Pages is set to "GitHub Actions", so this workflow publishes each push. GitHub's built-in
+// "Deploy from a branch" workflow used actions that still targeted Node 20. When a newer major version of an
+// action comes out, update it here and check that its action.yml says `using: node24` or newer.
+fs.mkdirSync(path.join(target, ".github", "workflows"), { recursive: true });
+fs.writeFileSync(path.join(target, ".github", "workflows", "pages.yml"), `name: Publish to GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: \${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v5
+`);
 fs.cpSync(dist, target, { recursive: true });
 fs.copyFileSync(path.join(root, "LICENSE"), path.join(target, "LICENSE"));
 fs.copyFileSync(path.join(root, "NOTICE"), path.join(target, "NOTICE"));

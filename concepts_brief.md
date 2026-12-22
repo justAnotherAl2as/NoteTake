@@ -4,6 +4,8 @@
 * **Date:** 2026-12-17
 * **Status:** Concept for a demo. Written from a brainstorming chat. The independent multi-reviewer step was skipped, so nobody else has checked this design yet.
 
+> **Newer design:** `docs/BACKEND.md` replaces the parts of this file about accounts, syncing, merging, storage and the admin console.
+
 ## Overview
 
 NoteTake is an open-source note-taking app for students, made of two parts:
